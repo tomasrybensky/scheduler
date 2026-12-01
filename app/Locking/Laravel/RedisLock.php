@@ -1,15 +1,15 @@
 <?php
 
-namespace App\Locking\Database;
+namespace App\Locking\Laravel;
 
 use App\Locking\Exceptions\LockLost;
 use App\Locking\Lock;
 use DateTimeImmutable;
 
-final class DatabaseLock implements Lock
+final class RedisLock implements Lock
 {
     public function __construct(
-        private readonly DatabaseMutex $mutex,
+        private readonly RedisMutex $mutex,
         private readonly string $name,
         private readonly string $owner,
         private readonly int $ttlSeconds,

@@ -10,6 +10,15 @@ arch('the locking core does not depend on Laravel')
     ->not->toUse('Illuminate')
     ->ignoring('App\Locking\Laravel');
 
+arch('the locking port holds only contracts; stores are Laravel adapters')
+    ->expect('App\Locking')
+    ->toBeInterfaces()
+    ->ignoring([
+        'App\Locking\AbstractMutex',
+        'App\Locking\Exceptions',
+        'App\Locking\Laravel',
+    ]);
+
 arch('scheduling value objects are final and readonly')
     ->expect([
         'App\Scheduling\ScheduleOptions',

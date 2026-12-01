@@ -144,15 +144,16 @@ A manual run never claims the one-server slot. Otherwise it would be refused bec
 │  App\Scheduling: Scheduler, Task, Target (CommandTarget, TaskTarget),        │
 │                  ScheduleOptions, ScheduledTask, TaskRegistry, TaskRunner,   │
 │                  TaskContext, TaskResult                                     │
-│  App\Locking:    Mutex, Lock, AbstractMutex, DatabaseMutex, RedisMutex       │
-│  depends on: PSR-3 log, PSR-11 container, PSR-20 clock, cron-expression,     │
-│              PDO, phpredis                                                   │
+│  App\Locking:    Mutex, Lock, AbstractMutex, exceptions  (the port only)     │
+│  depends on: PSR-3 log, PSR-11 container, PSR-20 clock, cron-expression      │
 └──────────────────────────────────────▲───────────────────────────────────────┘
                                        │ implemented / wired by
 ┌──────────────────────────────────────┴───────────────────────────────────────┐
 │ Laravel adapters   App\Scheduling\Laravel: LaravelScheduler, RunTaskCommand, │
 │                                            SchedulingServiceProvider         │
-│                    App\Locking\Laravel:    LockingServiceProvider,           │
+│                    App\Locking\Laravel:    DatabaseMutex (query builder),    │
+│                                            RedisMutex (phpredis connection), │
+│                                            LockingServiceProvider,           │
 │                                            CarbonClock                       │
 └──────────────────────────────────────────────────────────────────────────────┘
 ```
@@ -193,7 +194,7 @@ FREE ──A: acquire()──► HELD(owner=A, expires_at>now) ──A: release(
 
 Every acquire generates a new random 128-bit owner token. Refresh and release act only on **the owner's unexpired** lock, in one atomic statement:
 
-- **Database:** `UPDATE/DELETE … WHERE name = ? AND owner = ? AND expires_at > ?`. MySQL reports *changed* rather than matched rows, so a refresh that doesn't move the expiry is confirmed with a `SELECT`. Acquiring is an `INSERT`; on a unique violation it becomes an `UPDATE … WHERE expires_at <= now` to take over an expired lock. The SQL is portable across SQLite, MySQL and PostgreSQL.
+- **Database** (Laravel query builder): `update()`/`delete()` scoped to `name`, `owner` and `expires_at > now`. Acquiring is `insertOrIgnore()`; if the row exists, an `update()` scoped to `expires_at <= now` takes over an expired lock. MySQL reports *changed* rather than matched rows, so a refresh that doesn't move the expiry is confirmed with an `exists()` query. Tested on SQLite and MySQL; the builder also targets PostgreSQL.
 - **Redis:** `SET key owner NX PX ttl`, plus small Lua scripts for refresh and release that act only when the stored value is still the caller's owner token.
 
 Both stores pass **the same contract test suite** (`tests/Feature/Locking/MutexContractTest.php`). The in-memory test double used by the unit tests passes it too.
@@ -215,6 +216,8 @@ Each of these was a real choice. The alternatives are in the right-hand column.
 | D6 | TTL and renewal | TTL per task, sized to its maximum runtime; long tasks call `refreshLock()` | Automatic renewal with `pcntl` `SIGALRM` (needs the extension, delayed while waiting on a slow query or I/O); a supervisor process (more moving parts) |
 | D7 | Overlap vs one server | Two locks, **both on by default** | Laravel's defaults (both off) fit one scheduler instance with infrequent tasks. We assume several hosts, where duplicates are almost always a bug, and the insurance costs one write per run |
 | — | Naming | `Task`, not `Job` | "Job" means a queue job in Laravel. These tasks never touch a queue or the `jobs` table |
+| — | Where the stores live | **Contracts framework-free, stores are Laravel adapters** (`App\Locking\Laravel`): query builder and Laravel's phpredis connection | Framework-free stores on plain PDO and phpredis. That only pays off when leaving Laravel entirely; switching the scheduler to crunz keeps the Laravel app. The code depends on the `Mutex` port, so an adapter may use the framework, and the shared contract suite keeps any rewrite honest |
+| — | Folder layout | Per feature, adapters in a folder named after what they depend on (`Scheduling/Laravel`, `Locking/Laravel`, later `Scheduling/Crunz`) | An `Adapters/` level (names the role, adds a level without new information); top-level layers like `Contracts/` and `Infrastructure/` (splits each feature across the tree) |
 | — | Value objects | Plain `final readonly` classes validating in the constructor | `spatie/laravel-data` depends on Laravel, so it can't be in the core, and its strengths (request casting, validation rules) aren't needed here |
 
 Smaller calls: a TTL is required for the database and Redis stores, because neither can tell that the holder died. Lock-store failure **fails closed**: the task isn't started and the result is `Failed`. A failed release is logged, and the lock expires on its own. Contention is a `Skipped` result with a warning in the log, never a silent skip. Expired database rows are pruned by a small lottery inside `acquire()` (2 in 100).
@@ -244,7 +247,7 @@ Laravel's defaults are reasonable for what they assume: one scheduler instance a
   - `maxmemory-policy noeviction`, because lock keys have a TTL and would be candidates for `volatile-*` eviction;
   - its own database or instance, never shared with the cache (`cache:clear` runs `FLUSHDB`);
   - persistence on. AOF `everysec` can still lose about 1 s, and async replication can lose a fresh lock on failover. That's accepted for cron.
-- **Database locks use the primary,** never a read replica. `acquire()` shouldn't run inside an open transaction on the same connection: on PostgreSQL, a unique violation would abort that transaction. `LOCK_DB_CONNECTION` lets you give locks their own connection.
+- **Database locks use the primary,** never a read replica. A lock taken inside an open transaction on the same connection would roll back with it, so `LOCK_DB_CONNECTION` should name a separate connection defined in `config/database.php`.
 - **Scheduled tasks are not interactive.** A command's stdin is closed; stdout and stderr are forwarded.
 - **Built and tested on Laravel 13.44** (the brief links the 12.x docs). Other versions were not tested.
 - **A no-TTL guarantee isn't possible with these stores.** If a process pauses longer than its lease (GC, VM freeze, network partition), another process can take over while the first one still thinks it holds the lock. Strict mutual exclusion would need fencing tokens checked by the protected resource. For cron, a lease plus renewal is the usual trade-off.
@@ -310,7 +313,7 @@ php artisan test --compact     # all tests
 composer test                  # Pint check + PHPStan (level 7) + tests
 ```
 
-- **`tests/Feature/Locking/MutexContractTest.php`:** one contract suite, run against the in-memory double, the database store (SQLite) and Redis. It also runs on MySQL with `LOCK_TEST_MYSQL_DSN="mysql:host=127.0.0.1;dbname=test" php artisan test`, using a temporary table only. It covers takeover after expiry, owner-only refresh and release, `LockLost`, lease renewal, `synchronized()`, and argument validation. The Redis cases use database 15 and are **skipped when Redis isn't reachable** (or when the connection isn't on database 15, so a misconfiguration can never flush real data).
+- **`tests/Feature/Locking/MutexContractTest.php`:** one contract suite, run against the in-memory double, the database store (SQLite) and Redis. It also runs on MySQL with `LOCK_TEST_MYSQL_DATABASE=test php artisan test` (optional `LOCK_TEST_MYSQL_HOST`, `_PORT`, `_USER`, `_PASSWORD`), using a temporary table only. It covers takeover after expiry, owner-only refresh and release, `LockLost`, lease renewal, `synchronized()`, and argument validation. The Redis cases use database 15 and are **skipped when Redis isn't reachable** (or when the connection isn't on database 15, so a misconfiguration can never flush real data).
 - **`tests/Unit/Scheduling/*`:** framework-free unit tests:
   - value-object validation, and due-time and slot computation across timezones;
   - the runner: overlap, slot, manual vs scheduled runs, store down → `Failed`, release failure, unresolvable task, missing program, command exit codes.

@@ -1,10 +1,11 @@
 <?php
 
-use App\Locking\Database\DatabaseMutex;
 use App\Locking\Exceptions\LockLost;
 use App\Locking\Exceptions\LockNotAcquired;
+use App\Locking\Laravel\DatabaseMutex;
+use App\Locking\Laravel\RedisMutex;
 use App\Locking\Mutex;
-use App\Locking\Redis\RedisMutex;
+use Illuminate\Database\ConnectionInterface;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Redis;
 use Tests\Support\FakeClock;
@@ -30,7 +31,7 @@ dataset('mutexes', [
         $clock = new FakeClock;
 
         return [
-            'mutex' => new DatabaseMutex(DB::connection()->getPdo(), $clock, pruneLottery: [0, 1]),
+            'mutex' => new DatabaseMutex(DB::connection(), $clock, pruneLottery: [0, 1]),
             'expire' => fn (string $name) => $clock->advance(3600),
             'advance' => fn (int $seconds) => $clock->advance($seconds),
         ];
@@ -48,7 +49,7 @@ dataset('mutexes', [
         $redis = redisForLockTests();
 
         return [
-            'mutex' => new RedisMutex($redis, new FakeClock),
+            'mutex' => new RedisMutex(Redis::connection('locks'), new FakeClock),
             'expire' => function (string $name) use ($redis): void {
                 $redis->pexpire('lock:'.$name, 1);
                 usleep(5_000);
@@ -211,25 +212,37 @@ function redisForLockTests(): \Redis
 }
 
 /**
- * Opt-in MySQL run of the contract (LOCK_TEST_MYSQL_DSN, e.g. "mysql:host=127.0.0.1;dbname=test").
- * Uses a TEMPORARY table, so nothing persists in that database. The schema mirrors the
- * create_mutex_locks_table migration with MySQL's default Laravel collation.
+ * Opt-in MySQL run of the contract: set LOCK_TEST_MYSQL_DATABASE (and optionally LOCK_TEST_MYSQL_HOST,
+ * _PORT, _USER, _PASSWORD). Uses a TEMPORARY table, so nothing persists in that database. The schema
+ * mirrors the create_mutex_locks_table migration with MySQL's default Laravel collation.
  */
-function mysqlForLockTests(): PDO
+function mysqlForLockTests(): ConnectionInterface
 {
-    $dsn = getenv('LOCK_TEST_MYSQL_DSN');
+    $database = getenv('LOCK_TEST_MYSQL_DATABASE');
 
-    if ($dsn === false || $dsn === '') {
-        test()->markTestSkipped('Set LOCK_TEST_MYSQL_DSN to run the contract against MySQL.');
+    if ($database === false || $database === '') {
+        test()->markTestSkipped('Set LOCK_TEST_MYSQL_DATABASE to run the contract against MySQL.');
     }
 
-    $pdo = new PDO($dsn, getenv('LOCK_TEST_MYSQL_USER') ?: 'root', getenv('LOCK_TEST_MYSQL_PASSWORD') ?: '');
-    $pdo->exec('CREATE TEMPORARY TABLE mutex_locks (
+    config(['database.connections.lock_test_mysql' => [
+        'driver' => 'mysql',
+        'host' => getenv('LOCK_TEST_MYSQL_HOST') ?: '127.0.0.1',
+        'port' => getenv('LOCK_TEST_MYSQL_PORT') ?: '3306',
+        'database' => $database,
+        'username' => getenv('LOCK_TEST_MYSQL_USER') ?: 'root',
+        'password' => getenv('LOCK_TEST_MYSQL_PASSWORD') ?: '',
+        'charset' => 'utf8mb4',
+        'collation' => 'utf8mb4_unicode_ci',
+    ]]);
+
+    $connection = DB::connection('lock_test_mysql');
+    $connection->statement('DROP TEMPORARY TABLE IF EXISTS mutex_locks');
+    $connection->statement('CREATE TEMPORARY TABLE mutex_locks (
         name VARCHAR(191) NOT NULL PRIMARY KEY,
         owner VARCHAR(64) NOT NULL,
         expires_at BIGINT UNSIGNED NOT NULL,
         INDEX mutex_locks_expires_at_index (expires_at)
     ) DEFAULT CHARSET utf8mb4 COLLATE utf8mb4_unicode_ci');
 
-    return $pdo;
+    return $connection;
 }

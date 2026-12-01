@@ -1,12 +1,12 @@
 <?php
 
-use App\Locking\Database\DatabaseMutex;
+use App\Locking\Laravel\DatabaseMutex;
 use Illuminate\Support\Facades\DB;
 use Tests\Support\FakeClock;
 
 it('prunes expired rows when the lottery wins', function () {
     $clock = new FakeClock;
-    $mutex = new DatabaseMutex(DB::connection()->getPdo(), $clock, pruneLottery: [1, 1]);
+    $mutex = new DatabaseMutex(DB::connection(), $clock, pruneLottery: [1, 1]);
     $mutex->acquire('expired-lock', 1);
     $clock->advance(5);
 
@@ -17,7 +17,7 @@ it('prunes expired rows when the lottery wins', function () {
 
 it('keeps unexpired rows when pruning', function () {
     $clock = new FakeClock;
-    $mutex = new DatabaseMutex(DB::connection()->getPdo(), $clock, pruneLottery: [1, 1]);
+    $mutex = new DatabaseMutex(DB::connection(), $clock, pruneLottery: [1, 1]);
     $mutex->acquire('live-lock', 60);
     $clock->advance(5);
 
@@ -27,6 +27,6 @@ it('keeps unexpired rows when pruning', function () {
 });
 
 it('rejects a table name that is not an identifier', function () {
-    expect(fn () => new DatabaseMutex(DB::connection()->getPdo(), new FakeClock, 'locks; DROP TABLE users'))
+    expect(fn () => new DatabaseMutex(DB::connection(), new FakeClock, 'locks; DROP TABLE users'))
         ->toThrow(InvalidArgumentException::class);
 });

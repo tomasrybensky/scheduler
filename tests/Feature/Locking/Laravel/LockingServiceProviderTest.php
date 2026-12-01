@@ -1,8 +1,8 @@
 <?php
 
-use App\Locking\Database\DatabaseMutex;
+use App\Locking\Laravel\DatabaseMutex;
+use App\Locking\Laravel\RedisMutex;
 use App\Locking\Mutex;
-use App\Locking\Redis\RedisMutex;
 use Illuminate\Support\Facades\Redis;
 
 it('resolves the database mutex by default', function () {

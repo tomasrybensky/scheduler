@@ -1,15 +1,16 @@
 <?php
 
-namespace App\Locking\Redis;
+namespace App\Locking\Laravel;
 
 use App\Locking\AbstractMutex;
 use App\Locking\Lock;
 use DateTimeImmutable;
+use Illuminate\Redis\Connections\PhpRedisConnection;
 use Psr\Clock\ClockInterface;
-use Redis;
 
 /**
- * Lock store backed by Redis: SET NX PX to acquire, owner-checked Lua scripts to refresh and release.
+ * Mutex adapter for Redis, built on Laravel's phpredis connection:
+ * SET NX PX to acquire, owner-checked Lua scripts to refresh and release.
  *
  * Expiry runs on Redis server time; the clock is only used to report expiresAt().
  * Correct only if Redis does not evict or lose the keys: maxmemory-policy noeviction,
@@ -32,7 +33,7 @@ final class RedisMutex extends AbstractMutex
         LUA;
 
     public function __construct(
-        private readonly Redis $redis,
+        private readonly PhpRedisConnection $redis,
         private readonly ClockInterface $clock,
         private readonly string $prefix = 'lock:',
     ) {}
@@ -42,13 +43,10 @@ final class RedisMutex extends AbstractMutex
         $this->assertValidArguments($name, $ttlSeconds);
 
         $owner = $this->newOwnerToken();
-        $acquired = $this->redis->set($this->key($name), $owner, ['nx', 'px' => $ttlSeconds * 1000]);
 
-        if ($acquired !== true) {
-            return null;
-        }
+        $acquired = (bool) $this->redis->set($this->key($name), $owner, 'PX', $ttlSeconds * 1000, 'NX');
 
-        return new RedisLock($this, $name, $owner, $ttlSeconds, $this->expiry($ttlSeconds));
+        return $acquired ? new RedisLock($this, $name, $owner, $ttlSeconds, $this->expiry($ttlSeconds)) : null;
     }
 
     /**
@@ -56,7 +54,7 @@ final class RedisMutex extends AbstractMutex
      */
     public function refreshIfOwned(string $name, string $owner, int $ttlSeconds): ?DateTimeImmutable
     {
-        $refreshed = $this->redis->eval(self::REFRESH_SCRIPT, [$this->key($name), $owner, $ttlSeconds * 1000], 1);
+        $refreshed = (int) $this->redis->eval(self::REFRESH_SCRIPT, 1, $this->key($name), $owner, $ttlSeconds * 1000);
 
         return $refreshed === 1 ? $this->expiry($ttlSeconds) : null;
     }
@@ -66,7 +64,7 @@ final class RedisMutex extends AbstractMutex
      */
     public function releaseIfOwned(string $name, string $owner): bool
     {
-        return $this->redis->eval(self::RELEASE_SCRIPT, [$this->key($name), $owner], 1) === 1;
+        return (int) $this->redis->eval(self::RELEASE_SCRIPT, 1, $this->key($name), $owner) === 1;
     }
 
     private function key(string $name): string

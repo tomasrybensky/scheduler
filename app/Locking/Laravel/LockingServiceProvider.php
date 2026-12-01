@@ -2,9 +2,7 @@
 
 namespace App\Locking\Laravel;
 
-use App\Locking\Database\DatabaseMutex;
 use App\Locking\Mutex;
-use App\Locking\Redis\RedisMutex;
 use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Redis;
@@ -27,13 +25,13 @@ class LockingServiceProvider extends ServiceProvider
 
             return match ($store) {
                 'database' => new DatabaseMutex(
-                    DB::connection(config('locking.database.connection'))->getPdo(),
+                    DB::connection(config('locking.database.connection')),
                     $app->make(ClockInterface::class),
                     config('locking.database.table'),
                     config('locking.database.prune_lottery'),
                 ),
                 'redis' => new RedisMutex(
-                    Redis::connection(config('locking.redis.connection'))->client(),
+                    Redis::connection(config('locking.redis.connection')),
                     $app->make(ClockInterface::class),
                 ),
                 default => throw new InvalidArgumentException('Unsupported lock store ['.(is_scalar($store) ? $store : gettype($store)).'].'),
