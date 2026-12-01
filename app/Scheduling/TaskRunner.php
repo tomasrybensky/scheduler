@@ -56,7 +56,7 @@ final class TaskRunner
 
         try {
             if ($slot !== null && $task->options->onOneServer && ! $this->claimSlot($task, $slot)) {
-                $this->logger->warning('Skipped: this slot already ran on another host.', $context);
+                $this->logger->warning('Skipped: this scheduled slot was already claimed (by this or another host).', $context);
 
                 return TaskResult::Skipped;
             }
