@@ -1,0 +1,137 @@
+<?php
+
+use App\Locking\Exceptions\LockLost;
+use App\Locking\Exceptions\LockNotAcquired;
+use App\Locking\Mutex;
+use Tests\Support\FakeClock;
+use Tests\Support\InMemoryMutex;
+
+/**
+ * One contract, every store. Each dataset entry returns:
+ *  - mutex:   the store under test
+ *  - expire:  makes the named lock expire (each store expires in its own way)
+ *  - advance: lets the given number of seconds pass for the store
+ */
+dataset('mutexes', [
+    'in-memory' => function (): array {
+        $clock = new FakeClock;
+
+        return [
+            'mutex' => new InMemoryMutex($clock),
+            'expire' => fn (string $name) => $clock->advance(3600),
+            'advance' => fn (int $seconds) => $clock->advance($seconds),
+        ];
+    },
+]);
+
+it('acquires a free lock and returns a handle with a 32-char hex owner', function (array $store) {
+    /** @var Mutex $mutex */
+    $mutex = $store['mutex'];
+
+    $lock = $mutex->acquire('reports', 60);
+
+    expect($lock)->not->toBeNull()
+        ->and($lock->name())->toBe('reports')
+        ->and($lock->owner())->toMatch('/^[0-9a-f]{32}$/');
+})->with('mutexes');
+
+it('returns null while another owner holds the lock', function (array $store) {
+    $store['mutex']->acquire('reports', 60);
+
+    $second = $store['mutex']->acquire('reports', 60);
+
+    expect($second)->toBeNull();
+})->with('mutexes');
+
+it('gives every acquire a different owner token', function (array $store) {
+    $first = $store['mutex']->acquire('reports', 60);
+    $first->release();
+
+    $second = $store['mutex']->acquire('reports', 60);
+
+    expect($second->owner())->not->toBe($first->owner());
+})->with('mutexes');
+
+it('lets a new owner take over an expired lock', function (array $store) {
+    $store['mutex']->acquire('reports', 60);
+    ($store['expire'])('reports');
+
+    $takeover = $store['mutex']->acquire('reports', 60);
+
+    expect($takeover)->not->toBeNull();
+})->with('mutexes');
+
+it('does not let the previous owner release a taken-over lock', function (array $store) {
+    $previous = $store['mutex']->acquire('reports', 60);
+    ($store['expire'])('reports');
+    $store['mutex']->acquire('reports', 60);
+
+    $released = $previous->release();
+
+    expect($released)->toBeFalse()
+        ->and($store['mutex']->acquire('reports', 60))->toBeNull();
+})->with('mutexes');
+
+it('throws LockLost when the previous owner refreshes a taken-over lock', function (array $store) {
+    $previous = $store['mutex']->acquire('reports', 60);
+    ($store['expire'])('reports');
+    $store['mutex']->acquire('reports', 60);
+
+    expect(fn () => $previous->refresh())->toThrow(LockLost::class);
+})->with('mutexes');
+
+it('throws LockLost when refreshing an expired lock nobody took over', function (array $store) {
+    $lock = $store['mutex']->acquire('reports', 60);
+    ($store['expire'])('reports');
+
+    expect(fn () => $lock->refresh())->toThrow(LockLost::class);
+})->with('mutexes');
+
+it('returns false when releasing an expired lock', function (array $store) {
+    $lock = $store['mutex']->acquire('reports', 60);
+    ($store['expire'])('reports');
+
+    expect($lock->release())->toBeFalse();
+})->with('mutexes');
+
+it('extends the lease on refresh so a later acquire still fails', function (array $store) {
+    $lock = $store['mutex']->acquire('reports', 10);
+    ($store['advance'])(8);
+
+    $lock->refresh(10);
+    ($store['advance'])(8);
+
+    expect($store['mutex']->acquire('reports', 10))->toBeNull();
+})->with('mutexes');
+
+it('releases the lock after synchronized even when the callback throws', function (array $store) {
+    $run = fn () => $store['mutex']->synchronized('reports', 60, function (): never {
+        throw new RuntimeException('boom');
+    });
+
+    expect($run)->toThrow(RuntimeException::class, 'boom')
+        ->and($store['mutex']->acquire('reports', 60))->not->toBeNull();
+})->with('mutexes');
+
+it('returns the callback result from synchronized', function (array $store) {
+    $result = $store['mutex']->synchronized('reports', 60, fn () => 'done');
+
+    expect($result)->toBe('done');
+})->with('mutexes');
+
+it('throws LockNotAcquired from synchronized when the lock is held', function (array $store) {
+    $store['mutex']->acquire('reports', 60);
+
+    expect(fn () => $store['mutex']->synchronized('reports', 60, fn () => 'done'))
+        ->toThrow(LockNotAcquired::class);
+})->with('mutexes');
+
+it('rejects a name longer than 191 characters', function (array $store) {
+    expect(fn () => $store['mutex']->acquire(str_repeat('a', 192), 60))
+        ->toThrow(InvalidArgumentException::class);
+})->with('mutexes');
+
+it('rejects a TTL below one second', function (array $store) {
+    expect(fn () => $store['mutex']->acquire('reports', 0))
+        ->toThrow(InvalidArgumentException::class);
+})->with('mutexes');
