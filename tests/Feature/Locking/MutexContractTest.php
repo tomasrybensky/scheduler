@@ -4,7 +4,9 @@ use App\Locking\Database\DatabaseMutex;
 use App\Locking\Exceptions\LockLost;
 use App\Locking\Exceptions\LockNotAcquired;
 use App\Locking\Mutex;
+use App\Locking\Redis\RedisMutex;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Redis;
 use Tests\Support\FakeClock;
 use Tests\Support\InMemoryMutex;
 
@@ -31,6 +33,27 @@ dataset('mutexes', [
             'mutex' => new DatabaseMutex(DB::connection()->getPdo(), $clock, pruneLottery: [0, 1]),
             'expire' => fn (string $name) => $clock->advance(3600),
             'advance' => fn (int $seconds) => $clock->advance($seconds),
+        ];
+    },
+    'redis' => function (): array {
+        $redis = redisForLockTests();
+
+        return [
+            'mutex' => new RedisMutex($redis, new FakeClock),
+            'expire' => function (string $name) use ($redis): void {
+                $redis->pexpire('lock:'.$name, 1);
+                usleep(5_000);
+            },
+            'advance' => function (int $seconds) use ($redis): void {
+                $prefix = (string) $redis->getOption(\Redis::OPT_PREFIX);
+
+                foreach ($redis->keys('lock:*') as $key) {
+                    $key = substr($key, strlen($prefix));
+                    $redis->pexpire($key, max(1, $redis->pttl($key) - $seconds * 1000));
+                }
+
+                usleep(5_000);
+            },
         ];
     },
 ]);
@@ -146,3 +169,21 @@ it('rejects a TTL below one second', function (array $store) {
     expect(fn () => $store['mutex']->acquire('reports', 0))
         ->toThrow(InvalidArgumentException::class);
 })->with('mutexes');
+
+/**
+ * The phpredis client for the "locks" connection, on an emptied test database.
+ * Skips the test when Redis isn't reachable.
+ */
+function redisForLockTests(): \Redis
+{
+    try {
+        $redis = Redis::connection('locks')->client();
+        $redis->ping();
+    } catch (Throwable) {
+        test()->markTestSkipped('Redis is not available.');
+    }
+
+    $redis->flushDB();
+
+    return $redis;
+}
