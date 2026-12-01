@@ -1,8 +1,10 @@
 <?php
 
+use App\Locking\Database\DatabaseMutex;
 use App\Locking\Exceptions\LockLost;
 use App\Locking\Exceptions\LockNotAcquired;
 use App\Locking\Mutex;
+use Illuminate\Support\Facades\DB;
 use Tests\Support\FakeClock;
 use Tests\Support\InMemoryMutex;
 
@@ -18,6 +20,15 @@ dataset('mutexes', [
 
         return [
             'mutex' => new InMemoryMutex($clock),
+            'expire' => fn (string $name) => $clock->advance(3600),
+            'advance' => fn (int $seconds) => $clock->advance($seconds),
+        ];
+    },
+    'database' => function (): array {
+        $clock = new FakeClock;
+
+        return [
+            'mutex' => new DatabaseMutex(DB::connection()->getPdo(), $clock, pruneLottery: [0, 1]),
             'expire' => fn (string $name) => $clock->advance(3600),
             'advance' => fn (int $seconds) => $clock->advance($seconds),
         ];
