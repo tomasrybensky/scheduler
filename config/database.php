@@ -180,7 +180,7 @@ return [
         ],
 
         'locks' => [
-            'url' => env('REDIS_URL'),
+            'url' => env('REDIS_LOCKS_URL'), // deliberately not REDIS_URL: a URL path would override the locks database
             'host' => env('REDIS_HOST', '127.0.0.1'),
             'username' => env('REDIS_USERNAME'),
             'password' => env('REDIS_PASSWORD'),

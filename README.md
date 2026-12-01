@@ -40,6 +40,7 @@ Choose the lock store in `.env`. It must be shared by **every** host that runs t
 LOCK_STORE=database      # default; or: redis
 LOCK_DB_CONNECTION=      # optional: a dedicated DB connection for locks
 REDIS_LOCKS_DB=2         # redis store only: its own database, never the cache's
+REDIS_LOCKS_URL=         # optional; REDIS_URL is deliberately NOT used for locks (its path would override the database)
 ```
 
 Try it:
@@ -192,7 +193,7 @@ FREE ──A: acquire()──► HELD(owner=A, expires_at>now) ──A: release(
 
 Every acquire generates a new random 128-bit owner token. Refresh and release act only on **the owner's unexpired** lock, in one atomic statement:
 
-- **Database:** `UPDATE/DELETE … WHERE name = ? AND owner = ? AND expires_at > ?`. Acquiring is an `INSERT`; on a unique violation it becomes an `UPDATE … WHERE expires_at <= now` to take over an expired lock. The SQL is portable across SQLite, MySQL and PostgreSQL.
+- **Database:** `UPDATE/DELETE … WHERE name = ? AND owner = ? AND expires_at > ?`. MySQL reports *changed* rather than matched rows, so a refresh that doesn't move the expiry is confirmed with a `SELECT`. Acquiring is an `INSERT`; on a unique violation it becomes an `UPDATE … WHERE expires_at <= now` to take over an expired lock. The SQL is portable across SQLite, MySQL and PostgreSQL.
 - **Redis:** `SET key owner NX PX ttl`, plus small Lua scripts for refresh and release that act only when the stored value is still the caller's owner token.
 
 Both stores pass **the same contract test suite** (`tests/Feature/Locking/MutexContractTest.php`). The in-memory test double used by the unit tests passes it too.
@@ -309,7 +310,7 @@ php artisan test --compact     # all tests
 composer test                  # Pint check + PHPStan (level 7) + tests
 ```
 
-- **`tests/Feature/Locking/MutexContractTest.php`:** one contract suite, run against the in-memory double, the database store and Redis. It covers takeover after expiry, owner-only refresh and release, `LockLost`, lease renewal, `synchronized()`, and argument validation. The Redis cases use database 15 and are **skipped when Redis isn't reachable**.
+- **`tests/Feature/Locking/MutexContractTest.php`:** one contract suite, run against the in-memory double, the database store (SQLite) and Redis. It also runs on MySQL with `LOCK_TEST_MYSQL_DSN="mysql:host=127.0.0.1;dbname=test" php artisan test`, using a temporary table only. It covers takeover after expiry, owner-only refresh and release, `LockLost`, lease renewal, `synchronized()`, and argument validation. The Redis cases use database 15 and are **skipped when Redis isn't reachable** (or when the connection isn't on database 15, so a misconfiguration can never flush real data).
 - **`tests/Unit/Scheduling/*`:** framework-free unit tests:
   - value-object validation, and due-time and slot computation across timezones;
   - the runner: overlap, slot, manual vs scheduled runs, store down → `Failed`, release failure, unresolvable task, missing program, command exit codes.

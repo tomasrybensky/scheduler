@@ -63,7 +63,11 @@ final class DatabaseMutex extends AbstractMutex
             [self::milliseconds($expiresAt), $name, $owner, self::milliseconds($now)],
         );
 
-        return $updated === 1 ? $expiresAt : null;
+        if ($updated === 1 || $this->isHeldBy($name, $owner, $now)) {
+            return $expiresAt;
+        }
+
+        return null;
     }
 
     /**
@@ -75,6 +79,18 @@ final class DatabaseMutex extends AbstractMutex
             "DELETE FROM {$this->table} WHERE name = ? AND owner = ? AND expires_at > ?",
             [$name, $owner, self::milliseconds($this->clock->now())],
         ) === 1;
+    }
+
+    /**
+     * MySQL reports changed rows, not matched rows, so an UPDATE that leaves expires_at unchanged returns 0.
+     * This confirms ownership in that case.
+     */
+    private function isHeldBy(string $name, string $owner, DateTimeImmutable $now): bool
+    {
+        $statement = $this->pdo->prepare("SELECT 1 FROM {$this->table} WHERE name = ? AND owner = ? AND expires_at > ?");
+        $statement->execute([$name, $owner, self::milliseconds($now)]);
+
+        return $statement->fetchColumn() !== false;
     }
 
     private function insert(string $name, string $owner, DateTimeImmutable $expiresAt): bool
