@@ -58,6 +58,16 @@
       <div><b>For most apps, Laravel's scheduler just works.</b> One server, or several with a shared cache; tasks that finish well before their next run. <code>onOneServer()</code> works too: every server computes the same minute key and the first one wins.</div>
     </div>
 
+    <div class="callout" style="margin-top:14px">
+      <div class="ic">🧹</div>
+      <div>
+        <h4>One catch even there: <code>cache:clear</code> clears the scheduler's locks</h4>
+        <p>Laravel's scheduler keeps its locks in the <b>default</b> cache store, and <code>php artisan cache:clear</code> flushes exactly that store. On Redis (and on the file store in Laravel 8–12) a routine cache clear in a deploy script wipes the locks, so a task that is still running can start again. Our locks live in their own store (<code>locks</code> → table <code>mutex_locks</code>, or a separate Redis database), so clearing the app cache never touches them.</p>
+<pre class="small">php artisan cache:clear           <span class="cm"># Laravel: scheduler locks gone · ours: locks stay</span>
+php artisan cache:clear locks     <span class="cm"># our lock store: only on purpose</span></pre>
+      </div>
+    </div>
+
     <div class="dilemma">
       <div class="short">
         <span class="tag l">TTL too short</span>
@@ -313,26 +323,18 @@ if ($lock = $mutex->acquire('reports', 60)) {
 }</pre>
       </div>
     </div>
-    <div class="g2">
+    <div style="margin-top:20px">
       <div class="cmpcol">
         <h4><span class="tag o">Config</span> one dedicated store, shared by every host</h4>
 <pre><span class="cm"># .env</span>
 LOCK_STORE=locks          <span class="cm"># database: table mutex_locks</span>
 <span class="cm"># LOCK_STORE=locks_redis  # Redis: its own connection and DB</span>
 
+php artisan cache:clear          <span class="cm"># the app cache only: locks stay</span>
+
 <span class="cm"># anything else fails at boot, e.g. LOCK_STORE=file:</span>
 <span class="er">Unsupported lock store [file]: Lock store must use
 the database or redis cache driver; [Illuminate\Cache\FileStore] given.</span></pre>
-      </div>
-      <div class="callout">
-        <div class="ic">🧹</div>
-        <div>
-          <h4>Locks survive <code>cache:clear</code></h4>
-          <p><code>php artisan cache:clear</code> flushes the <b>default</b> cache store. Laravel's scheduler keeps its locks there, so on Redis (and on the file store in Laravel 8–12) a routine cache clear wipes them, and a running task can start again.</p>
-          <p>Our locks live in their own store (<code>locks</code> → table <code>mutex_locks</code>, or a separate Redis database), so clearing the app cache never touches them.</p>
-<pre class="small">php artisan cache:clear           <span class="cm"># app cache only: locks stay</span>
-php artisan cache:clear locks     <span class="cm"># the lock store: only on purpose</span></pre>
-        </div>
       </div>
     </div>
   </div>
