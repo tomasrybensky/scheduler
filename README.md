@@ -1,8 +1,15 @@
 # Scheduler & Mutex: framework-independent scheduling on Laravel
 
-A take-home solution: two small contracts, `Scheduler` and `Mutex`, that the application depends on instead of Laravel, a working Laravel implementation, and a mutex that replaces Laravel's *scheduler* mutex, which can release another process's lock, blocks a crashed task for up to 24 hours, and silently fails open when misconfigured. Laravel's atomic locks themselves are fine, so the mutex is a thin adapter over them on a dedicated, durable store; what changes is that our runner keeps the lock it acquired and releases it itself.
+**Scheduled tasks that never overlap, even when they run late or crash.** A take-home solution with two small contracts the application depends on instead of Laravel:
+
+- **`Scheduler`** is mainly about how you **write** scheduled work: a task is a plain class (`Task::run(TaskContext)`) with injected dependencies and no Laravel types. You can unit-test it, run it by hand, and it doesn't care which engine (Laravel today, crunz maybe later) decided it was due.
+- **`Mutex`** is a lock that **only its owner can release**, on a dedicated, durable store (database or Redis; anything else is refused at boot).
+
+**The problem, fairly stated.** Laravel's scheduler is fine for most apps: one server, or several with a shared cache, and tasks that finish well before their next run. `onOneServer()` works too. It breaks for **frequent tasks that must not overlap**, because `withoutOverlapping()` releases the lock *by key*, from a process that never held it. That leaves no right TTL. A short one lets a slow run outlive its lock, and its late finish deletes the next run's lock. A long one (the 24 h default) means one crash blocks the task for a day. Our runner acquires and releases in the same process through an owner-checked handle, and long tasks renew their lease, so a short TTL is safe.
 
 The idea in one sentence: **Laravel only decides *when* a task is due; our runner decides *how* it runs**. It takes the locks, runs the task and releases the locks. That makes the locking correct, and it means switching to crunz changes only the "when" part.
+
+**Live demo:** LIVE_DEMO_URL. A visual walk-through, plus three things to try on real locks: Laravel's scheduler mutex vs ours step by step, two "servers" racing for one minute, and a task you start twice. See [Live demo](#live-demo).
 
 ---
 
@@ -18,6 +25,7 @@ The idea in one sentence: **Laravel only decides *when* a task is due; our runne
 8. [Trade-offs: would I do this in production?](#trade-offs-would-i-do-this-in-production)
 9. [Questions for you](#questions-for-you)
 10. [Tests](#tests)
+11. [Live demo](#live-demo)
 
 ---
 
@@ -49,11 +57,11 @@ Try it:
 
 ```bash
 php artisan schedule:list                     # shows the registered tasks
-php artisan scheduler:run-task heartbeat      # runs one task by hand, under its run lock
+php artisan scheduler:run-task demo.heartbeat # runs one task by hand, under its run lock
 php artisan schedule:run                      # what cron calls every minute
 ```
 
-`heartbeat` writes a `Heartbeat` line to `storage/logs/laravel.log` every minute. Run `schedule:run` twice within one minute: the second run logs `Skipped: this scheduled slot was already claimed`. That's the one-server lock doing its job, with the second run standing in for a second host.
+`demo.heartbeat` runs every 15 minutes and records each run in the `demo_runs` table (the demo page shows them). Run `php artisan scheduler:run-task demo.heartbeat --scheduled` twice: the second run logs `Skipped: this scheduled slot was already claimed`. That's the one-server lock doing its job, with the second run standing in for a second host.
 
 ---
 
@@ -138,7 +146,7 @@ A manual run never claims the one-server slot. Otherwise it would be refused bec
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────────┐
-│ Application      routes/console.php · App\Tasks\* · any code needing a lock  │
+│ Application      routes/console.php · App\Demo · any code needing a lock     │
 └──────────────────────────────────────┬───────────────────────────────────────┘
                                        │ depends only on
 ┌──────────────────────────────────────▼───────────────────────────────────────┐
@@ -242,7 +250,7 @@ To be fair to Laravel first: `Cache::lock()` itself is solid. It has an owner to
 3. **The release paths are fragile.** The signal handler needs `pcntl` and is skipped for background tasks (`Event.php:908`). Background tasks release through a follow-up `schedule:finish` command (`CommandBuilder.php:52`) that never runs if the process is killed.
 4. **The store may lose data by itself.** Memcached and Redis eviction, or a restart without persistence, drop the lock. `cache:clear` deletes the locks on memcached, on Redis when cache and locks share a database, and on the file store in Laravel 8–12, where `lock_path` equals the data directory. Upgrading to 13 keeps the old config.
 5. **Misconfiguration fails open.** With the `file` or `array` store and several containers, each container has its own locks. There's no error; the task just runs everywhere. (`FileStore::add()` *is* atomic on one filesystem, `Cache/FileStore.php:114`, but it's local.)
-6. **`onOneServer()` keys on the hour and minute** (`CacheSchedulingMutex.php:45`), so hosts whose clocks disagree across a minute boundary both run. Our slot key has the same limitation, which is why NTP is listed under assumptions.
+6. **`onOneServer()` itself is fine with a shared store.** It keys on the event and the minute the scheduler started (`CacheSchedulingMutex.php:45`). Every host's cron fires on its own clock, so with NTP they all compute the same key and the first one wins. Clock skew is harmless unless it reaches about a minute; the same applies to our slot key, which is why NTP is listed under assumptions. Its real failure modes are the store (points 4 and 5) and being off by default.
 
 Laravel's defaults are reasonable for what they assume: one scheduler instance and infrequent tasks. The flaws matter once you opt into `withoutOverlapping()` or `onOneServer()`, and once "one instance" stops being true (rolling deploys, scaling, Laravel Cloud replicas).
 
@@ -324,10 +332,31 @@ php artisan test --compact     # all tests
 composer test                  # Pint check + PHPStan (level 7) + tests
 ```
 
-- **`tests/Feature/Locking/MutexContractTest.php`:** one contract suite, run against the in-memory double, `CacheLockMutex` on the `locks` store (SQLite) and on `locks_redis`. It also runs on MySQL with `LOCK_TEST_MYSQL_DATABASE=test php artisan test tests/Feature/Locking` (optional `LOCK_TEST_MYSQL_HOST`, `_PORT`, `_USER`, `_PASSWORD`), using a temporary table and a runtime cache store only. It covers takeover after expiry, owner-only refresh and release, `LockLost`, lease renewal (including a repeated refresh on MySQL), `synchronized()`, and argument validation. Laravel's locks read time through Carbon, so the cache entries move Carbon test time. The Redis cases use database 15 and are **skipped when Redis isn't reachable** (or when the connection isn't on database 15, so a misconfiguration can never flush real data).
+- **`tests/Feature/Locking/MutexContractTest.php`:** one contract suite, run against the in-memory double, `CacheLockMutex` on the `locks` store (SQLite) and on `locks_redis`. It also runs on PostgreSQL with `LOCK_TEST_PGSQL_DATABASE=test php artisan test tests/Feature/Locking` (CI does this, with a `postgres` service) and on MySQL with `LOCK_TEST_MYSQL_DATABASE=test` (optional `_HOST`, `_PORT`, `_USER`, `_PASSWORD` for both), using a temporary table and a runtime cache store only. It covers takeover after expiry, owner-only refresh and release, `LockLost`, lease renewal (including a repeated refresh on MySQL), `synchronized()`, and argument validation. Laravel's locks read time through Carbon, so the cache entries move Carbon test time. The Redis cases use database 15 and are **skipped when Redis isn't reachable** (or when the connection isn't on database 15, so a misconfiguration can never flush real data).
 - **`tests/Feature/Locking/Laravel/*`:** the adapter's own behaviour (the refresh throttle, a real refresh after more than a second, the conservative `expiresAt()`, refusing non-durable stores) and the provider's wiring (`LOCK_STORE`, the whitelist, the dedicated Redis connection).
 - **`tests/Unit/Scheduling/*`:** framework-free unit tests:
   - value-object validation, and due-time and slot computation across timezones;
   - the runner: overlap, slot, manual vs scheduled runs, store down → `Failed`, release failure, unresolvable task, missing program, command exit codes.
 - **`tests/Feature/Scheduling/Laravel/*`:** the adapter registers background events with the right cron and timezone, and `scheduler:run-task` returns the right exit codes and applies the slot lock only to scheduled runs.
 - **`tests/Unit/ArchitectureTest.php`:** the core may not use `Illuminate`, and the value objects stay final and readonly.
+- **`tests/Feature/Demo/*`:** the demo's claims hold: in the lock lab Laravel's `CacheEventMutex` deletes the next run's lock and stays blocked after a crash while ours does neither (Carbon time instead of sleeping); the race spawns real processes on a shared SQLite file (Laravel and ours each run once; with a per-process store Laravel runs twice and ours refuses to boot); `PrefixedMutex` isolates visitors; the work-starting endpoints are rate limited.
+
+---
+
+## Live demo
+
+The page at `/` (`App\Demo`, `resources/views/demo.blade.php`) explains the project visually and lets you try it. Everything live runs on the real lock store and real classes; nothing is scripted in JavaScript.
+
+| Widget | What really runs |
+|---|---|
+| **Lock lab** | One request runs a scenario against Laravel's `CacheEventMutex` (the class behind `withoutOverlapping()`) and our `Mutex`, side by side on the same lock table, and returns a trace the page steps through. "The stolen lock" uses a 3 s lease on both sides: Laravel documents whole minutes, but `CacheEventMutex` computes `expiresAt * 60`, so a fraction of a minute takes the same code path. |
+| **Two servers, one minute** | Real processes as host A and host B: `scheduler:run-task demo.race --scheduled` for ours, and `demo:laravel-one-server` (Laravel's `CacheSchedulingMutex`, what `onOneServer()` uses) for Laravel, all given the same tick time. "Store per server" gives Laravel the `array` store (per process, like a `file` cache per container) and asks ours to boot on `file`. |
+| **Run it twice** | `demo.slow`: 10 s of work on a 3 s lease renewed every second, started after the response (`defer()`, so PHP-FPM; `php artisan serve` holds the response until it ends). |
+| **Heartbeat feed** | `demo.heartbeat`, scheduled every 15 minutes through `Scheduler`, records each real run. |
+
+Each click gets its own lock namespace (`PrefixedMutex`), so visitors never block each other or the real tasks. The demo tasks `demo.race` and `demo.slow` are registered with the runner only, never in Laravel's schedule, so they never run by themselves. The work-starting endpoints are rate limited per IP (`DEMO_RATE_LIMIT`, default 20/min). `DEMO_ENABLED=false` turns the demo's endpoints and tasks off.
+
+Hosting (Laravel Cloud): Flex compute with scale-to-zero and Serverless Postgres. The environment sleeps between visits and wakes for scheduled tasks, which is why nothing is scheduled more often than every 15 minutes, and why the "two servers" are two processes on one instance: the lock lives in the shared database, so two machines race the same way. Don't cache config in the build (`config:cache`): the race passes settings to its child processes through environment variables.
+
+Run it locally: `composer setup`, then serve the app through PHP-FPM (e.g. Laravel Herd) and open `/`. Postgres: set `DB_CONNECTION=pgsql` and the `DB_*` values in `.env`; the lock store stays `LOCK_STORE=locks`.
+

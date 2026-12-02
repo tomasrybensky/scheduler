@@ -19,18 +19,24 @@ class LockingServiceProvider extends ServiceProvider
     {
         $this->app->bindIf(ClockInterface::class, CarbonClock::class, shared: true);
 
-        $this->app->singleton(Mutex::class, function (): Mutex {
-            $store = config('locking.store');
+        $this->app->singleton(Mutex::class, fn (): Mutex => self::mutexForStore(config('locking.store')));
+    }
 
-            if (! is_string($store) || $store === '') {
-                throw new InvalidArgumentException('Set locking.store (LOCK_STORE) to a cache store name.');
-            }
+    /**
+     * The Mutex for a cache store name, or the error a misconfigured app gets at boot.
+     *
+     * @throws InvalidArgumentException when the name is empty or the store is not durable and shared
+     */
+    public static function mutexForStore(mixed $store): Mutex
+    {
+        if (! is_string($store) || $store === '') {
+            throw new InvalidArgumentException('Set locking.store (LOCK_STORE) to a cache store name.');
+        }
 
-            try {
-                return new CacheLockMutex(Cache::store($store)->getStore());
-            } catch (InvalidArgumentException $e) {
-                throw new InvalidArgumentException("Unsupported lock store [{$store}]: {$e->getMessage()}", previous: $e);
-            }
-        });
+        try {
+            return new CacheLockMutex(Cache::store($store)->getStore());
+        } catch (InvalidArgumentException $e) {
+            throw new InvalidArgumentException("Unsupported lock store [{$store}]: {$e->getMessage()}", previous: $e);
+        }
     }
 }

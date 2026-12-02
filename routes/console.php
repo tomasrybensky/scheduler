@@ -1,10 +1,10 @@
 <?php
 
+use App\Demo\Tasks\Heartbeat;
 use App\Scheduling\CommandTarget;
 use App\Scheduling\ScheduleOptions;
 use App\Scheduling\Scheduler;
 use App\Scheduling\TaskTarget;
-use App\Tasks\LogHeartbeat;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
 
@@ -14,11 +14,13 @@ Artisan::command('inspire', function () {
 
 $scheduler = app(Scheduler::class);
 
+// Every 15 minutes, not every minute: the demo runs on a scale-to-zero environment that wakes
+// for each scheduled task, so anything more frequent would keep it awake for good.
 $scheduler->schedule(
-    id: 'heartbeat',
-    cron: '* * * * *',
-    target: new TaskTarget(LogHeartbeat::class),
-    options: new ScheduleOptions(lockTtlSeconds: 60),
+    id: Heartbeat::ID,
+    cron: Heartbeat::CRON,
+    target: new TaskTarget(Heartbeat::class),
+    options: new ScheduleOptions(lockTtlSeconds: 60, description: 'Demo: proves the scheduler runs'),
 );
 
 $scheduler->schedule(
