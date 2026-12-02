@@ -73,29 +73,6 @@
       </div>
     </div>
 
-    <h3 class="subhead">My stance: replace the mutex only when it's needed</h3>
-    <p class="lead" style="font-size:15px">Laravel's lock is fine for most apps. When it isn't, there are two levels of fix, and both are built here.</p>
-    <div class="ladder">
-      <div class="rung r1">
-        <div class="lvl">0</div>
-        <h4>Level 0: Laravel as it ships</h4>
-        <p>Fine with a shared cache, tasks that finish before their next run, and queued jobs with <code>WithoutOverlapping</code>.</p>
-        <div class="cost">cost: nothing</div>
-      </div>
-      <div class="rung r2">
-        <div class="lvl">1</div>
-        <h4>Level 1 (binding): my Mutex in Laravel's scheduler</h4>
-        <p>Your schedule stays plain Laravel. Locks go to a checked store; foreground tasks release by owner. It can't help background tasks or renew a lease.</p>
-        <div class="cost">cost: ~140 lines on top of the Mutex</div>
-      </div>
-      <div class="rung r3">
-        <div class="lvl">2</div>
-        <h4>Level 2 (my runner): Scheduler, runner and Task</h4>
-        <p>What the brief asks for: the engine can change (crunz), every task releases by owner, long tasks renew their lease.</p>
-        <div class="cost">cost: a new API, Laravel extras re-exposed by hand</div>
-      </div>
-    </div>
-    <p class="fine">The brief asks for level 2, so it's built in full; level 1 is the lighter answer to the mutex half. <a href="#proof">The proof</a> runs all three side by side.</p>
   </div>
 </section>
 
@@ -154,6 +131,7 @@
     <div class="eyebrow">3 · What I built</div>
     <h2>Laravel decides <span style="color:var(--lara)">when</span>. My runner decides <span style="color:var(--ours)">how</span>.</h2>
     <p class="lead">Every task runs in its own process, under two locks, in a shared store.</p>
+    <p class="levels"><b>Two ways to use my Mutex:</b> <span class="lv b">level 1</span> binds it into Laravel's own scheduler (no new API); <span class="lv o">level 2</span> is my runner below, which the brief asks for. <span class="lv l">Level 0</span> is Laravel as it ships. <a href="#tradeoffs">When to pick which</a>.</p>
 
     <div class="arch">
       <div class="lane l">
@@ -434,7 +412,31 @@ $mutex->synchronized("import:customer:{$id}", 120, fn (Lock $lock) => $importer-
 <section id="tradeoffs" style="background:#fff">
   <div class="wrap">
     <div class="eyebrow">7 · Trade-offs and recommendation</div>
-    <h2>Where I'd push back, and what I'd recommend</h2>
+    <h2>My stance, and what I'd recommend</h2>
+    <h3 class="subhead" style="margin-top:8px">Replace the mutex only when it's needed</h3>
+    <p class="lead" style="font-size:15px">Laravel's lock is fine for most apps. When it isn't, there are two levels of fix, and both are built here.</p>
+    <div class="ladder">
+      <div class="rung r1">
+        <div class="lvl">0</div>
+        <h4>Level 0: Laravel as it ships</h4>
+        <p>Fine with a shared cache, tasks that finish before their next run, and queued jobs with <code>WithoutOverlapping</code>.</p>
+        <div class="cost">cost: nothing</div>
+      </div>
+      <div class="rung r2">
+        <div class="lvl">1</div>
+        <h4>Level 1 (binding): my Mutex in Laravel's scheduler</h4>
+        <p>Your schedule stays plain Laravel. Locks go to a checked store; foreground tasks release by owner. It can't help background tasks or renew a lease.</p>
+        <div class="cost">cost: ~140 lines on top of the Mutex</div>
+      </div>
+      <div class="rung r3">
+        <div class="lvl">2</div>
+        <h4>Level 2 (my runner): Scheduler, runner and Task</h4>
+        <p>What the brief asks for: the engine can change (crunz), every task releases by owner, long tasks renew their lease.</p>
+        <div class="cost">cost: a new API, Laravel extras re-exposed by hand</div>
+      </div>
+    </div>
+    <p class="fine">The brief asks for level 2, so it's built in full; level 1 is the lighter answer to the mutex half. <a href="#proof">The proof</a> compares all three.</p>
+    <h3 class="subhead">Where I'd push back</h3>
     <p class="lead">Your adapter policy makes sense where a library reaches deep into the app. The scheduler is a small surface already at the edge, so it's the only place I'd question it.</p>
     <div class="scale">
       <div class="verdictcard y"><h3>Mutex: when it's needed</h3><ul><li>Laravel's lock is fine for most apps: don't replace it by reflex</li><li>a frequent task that must not overlap, or a store you can't trust: level 1 (binding)</li><li>background tasks or long runs that need renewal: level 2 (my runner)</li><li>thin either way: Laravel's own atomic locks underneath, useful beyond the scheduler</li></ul></div>
