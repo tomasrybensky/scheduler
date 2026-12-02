@@ -135,7 +135,7 @@ final class LockLab
             'verdict' => [
                 'laravel' => $laravelC ? 'Two runs at once: A deleted B\'s lock.' : 'No overlap.',
                 'bound' => $boundAcquiredC ? 'Overlap.' : 'No overlap, for tasks in the foreground. A background task releases from schedule:finish, which has no handle: by key again.',
-                'ours' => $oursC === null ? 'Never two at once: only the owner can release.' : 'Overlap.',
+                'ours' => $oursC === null ? 'No overlap: only the owner can release.' : 'Overlap.',
             ],
         ];
     }

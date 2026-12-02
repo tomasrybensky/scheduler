@@ -285,3 +285,26 @@ pre.small{font-size:11.5px;padding:10px 12px;margin-top:10px}
 .glance b{color:#fff;font-size:14px}
 .glance small{display:block;color:#94a3b8;font-size:12.5px;margin-top:2px}
 .glance code{background:#1e293b;color:#e2e8f0;font-size:11.5px}
+
+/* Summary, navigation, recommendation */
+section.summary{padding:28px 0 22px;background:#fff}
+.tldr{display:grid;grid-template-columns:1.6fr 1fr;gap:24px;align-items:start}
+.tldr .eyebrow{margin-bottom:4px}
+.tldr .ticks-list{margin-top:4px}
+.tldr a, .fine a, .ticks-list a{color:#047857}
+.startcode{background:#0b1120;border-radius:14px;padding:16px 18px}
+.startcode .eyebrow{color:#6ee7b7}
+.startcode ul{list-style:none}
+.startcode li{padding:6px 0;border-bottom:1px solid #1f2937;font-size:13px}
+.startcode li:last-child{border-bottom:0}
+.startcode code{background:#1e293b;color:#e2e8f0}
+.startcode small{display:block;color:#94a3b8;font-size:12px;margin-top:2px}
+.toc{display:flex;flex-wrap:wrap;gap:6px;margin-top:20px;padding-top:16px;border-top:1px solid var(--line)}
+.toc a{font-size:13px;font-weight:600;color:var(--ink2);text-decoration:none;padding:6px 12px;border-radius:999px;background:#f1f5f9}
+.toc a:hover{background:var(--ink);color:#fff}
+.recommend{margin-top:20px;border-radius:16px;padding:20px 22px;background:var(--ink);color:#e2e8f0}
+.recommend h3{color:#6ee7b7;font-size:18px;margin-bottom:6px}
+.recommend p{font-size:15px}
+html{scroll-behavior:smooth}
+section[id]{scroll-margin-top:10px}
+@media (max-width: 860px){ .tldr{grid-template-columns:1fr} }
