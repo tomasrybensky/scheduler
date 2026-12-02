@@ -84,6 +84,29 @@ return [
             'lock_connection' => env('REDIS_CACHE_LOCK_CONNECTION', 'default'),
         ],
 
+        /*
+        | Dedicated, durable stores for App\Locking\Mutex (see config/locking.php). They hold
+        | only locks: the database store uses our own mutex_locks table, the Redis store the
+        | separate "locks" connection (its own database, never REDIS_URL).
+        */
+
+        'locks' => [
+            'driver' => 'database',
+            'connection' => env('LOCK_DB_CONNECTION'),
+            'table' => 'mutex_locks',
+            'lock_connection' => env('LOCK_DB_CONNECTION'),
+            'lock_table' => 'mutex_locks',
+            'lock_lottery' => [2, 100],
+            'prefix' => 'lock:',
+        ],
+
+        'locks_redis' => [
+            'driver' => 'redis',
+            'connection' => 'locks',
+            'lock_connection' => 'locks',
+            'prefix' => 'lock:',
+        ],
+
         'dynamodb' => [
             'driver' => 'dynamodb',
             'key' => env('AWS_ACCESS_KEY_ID'),

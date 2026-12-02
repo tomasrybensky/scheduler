@@ -1,25 +1,56 @@
 <?php
 
-use App\Locking\Laravel\DatabaseMutex;
-use App\Locking\Laravel\RedisMutex;
+use App\Locking\Laravel\CacheLockMutex;
 use App\Locking\Mutex;
+use Illuminate\Cache\RedisStore;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Redis;
+use Psr\Clock\ClockInterface;
+use Tests\Support\FakeClock;
 
-it('resolves the database mutex by default', function () {
-    expect(app(Mutex::class))->toBeInstanceOf(DatabaseMutex::class);
+it('resolves the cache lock mutex on the locks store by default', function () {
+    expect(config('locking.store'))->toBe('locks')
+        ->and(app(Mutex::class))->toBeInstanceOf(CacheLockMutex::class);
 });
 
-it('refuses to boot with an unknown lock store', function () {
-    config(['locking.store' => 'file']);
+it('resolves the cache lock mutex on the redis lock store when configured', function () {
+    config(['locking.store' => 'locks_redis']);
+
+    expect(app(Mutex::class))->toBeInstanceOf(CacheLockMutex::class);
+});
+
+it('refuses to boot with a lock store that is not database or redis backed', function () {
+    config(['locking.store' => 'array']);
 
     expect(fn () => app(Mutex::class))
-        ->toThrow(InvalidArgumentException::class, 'Unsupported lock store [file].');
+        ->toThrow(InvalidArgumentException::class, 'Unsupported lock store [array]: Lock store must use the database or redis cache driver');
 });
 
-it('resolves the redis mutex when configured', function () {
-    config(['locking.store' => 'redis']);
+it('refuses to boot with an undefined lock store', function () {
+    config(['locking.store' => 'missing']);
 
-    expect(app(Mutex::class))->toBeInstanceOf(RedisMutex::class);
+    expect(fn () => app(Mutex::class))->toThrow(InvalidArgumentException::class);
+});
+
+it('measures the refresh throttle on Carbon time even when another clock is bound', function () {
+    Carbon::setTestNow(Carbon::createFromTimestamp(1_800_000_000));
+    app()->instance(ClockInterface::class, new FakeClock);
+    $lock = app(Mutex::class)->acquire('reports', 10);
+    Carbon::setTestNow(Carbon::createFromTimestamp(1_800_000_002));
+
+    $lock->refresh();
+
+    expect(DB::table('mutex_locks')->where('key', 'lock:reports')->value('expiration'))->toBe(1_800_000_012);
+});
+
+it('takes redis locks from the dedicated locks connection', function () {
+    $store = Cache::store('locks_redis')->getStore();
+
+    expect($store)->toBeInstanceOf(RedisStore::class)
+        ->and($store->connection()->getName())->toBe('locks')
+        ->and($store->lockConnection()->getName())->toBe('locks');
 });
 
 it('keeps the locks connection on its own Redis database when REDIS_URL is set', function () {

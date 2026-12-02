@@ -7,22 +7,14 @@ return [
     | Lock Store
     |--------------------------------------------------------------------------
     |
-    | The store used by App\Locking\Mutex (and therefore by the scheduler's
-    | overlap and one-server locks). It must be shared by every host that runs
-    | the scheduler. Supported: "database", "redis".
+    | The cache store (config/cache.php) whose atomic locks back App\Locking\Mutex
+    | and therefore the scheduler's overlap and one-server locks. It must be
+    | durable and shared by every host that runs the scheduler, so only stores
+    | using the "database" or "redis" driver are accepted: "locks" (database,
+    | table mutex_locks) or "locks_redis" (the dedicated Redis connection).
     |
     */
 
-    'store' => env('LOCK_STORE', 'database'),
-
-    'database' => [
-        'connection' => env('LOCK_DB_CONNECTION'),
-        'table' => 'mutex_locks',
-        'prune_lottery' => [2, 100],
-    ],
-
-    'redis' => [
-        'connection' => 'locks',
-    ],
+    'store' => env('LOCK_STORE', 'locks'),
 
 ];

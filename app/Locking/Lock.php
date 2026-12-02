@@ -29,9 +29,10 @@ interface Lock
     public function refresh(?int $ttlSeconds = null): void;
 
     /**
-     * Release the lock if this owner still holds an unexpired lease; otherwise do nothing.
+     * Release the lock if this owner still holds it. Never removes a lock another owner took over.
      *
-     * @return bool whether the lock was actually released by this call
+     * @return bool whether this owner's lock was removed (releasing your own expired lock that
+     *              nobody took over may return true or false, depending on the store)
      */
     public function release(): bool;
 }
