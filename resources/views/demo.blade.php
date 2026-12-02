@@ -59,7 +59,7 @@
       <div class="card">
         <span class="tag o">How I read it</span>
         <ul class="ticks-list">
-          <li><b>Several servers share one lock store.</b> That's where a mutex matters, and a design correct there is correct on one server too.</li>
+          <li><b>Several servers share one lock store.</b> Overlap already matters on one server: a slow run meets the next one, and the TTL decides what happens. Several servers add more: the store must be shared, and each minute must run once. A design correct there is correct on one server too.</li>
           <li><b>"Unreliable" needed checking first.</b> Laravel's scheduler lock fails in narrower cases than it sounds, so section 2 is fair to Laravel.</li>
           <li><b>"Own mutex" = our own contract, not our own lock algorithm.</b> The Laravel implementation runs on Laravel's atomic locks.</li>
           <li><b>"crony/joby" = scheduled tasks</b>, not queue jobs. Queues are a separate concern; section 2 shows how they fit.</li>
