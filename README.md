@@ -336,7 +336,7 @@ I built what the brief asks for, and kept the contracts small. The abstraction s
 - **`Task` earns its place through the lock, not the plain class.** An Artisan command is already a class with injected dependencies, testable, and run in its own process with `runInBackground()`, like these tasks. (Jobs via `Schedule::job(SendDailyReport::class)` and invokable classes via `Schedule::call(SendDailyReport::class)->name('reports.daily')` are resolved when due too; invokable classes run inside `schedule:run` and need `name()` before `withoutOverlapping()`.) What `Task` adds is the lock it runs under (`TaskContext::refreshLock()`, release by owner) and independence from Laravel itself. For a Laravel → crunz switch alone, commands would do: crunz can run `php artisan reports:daily` too.
 - **The switch rarely happens,** and the cost of the abstraction is paid every day until it does.
 
-To be clear about scope: this is a doubt about the *scheduler* abstraction, not about adapters in general. The scheduler is a small surface that already sits at the edge of the app, which makes it a weak case for an adapter.
+An adapter pays off when a swap is likely, several implementations exist, or a library leaks into many places. Otherwise it's cost paid now for a maybe-later. The scheduler is the second case.
 
 **The `Mutex`: when it's needed.** Laravel's scheduler lock is fine for most apps. When a frequent task must not overlap, or the store can't be trusted, bind it into Laravel's scheduler (level 1); when tasks run in the background or need renewal, use my runner (level 2). It's useful beyond the scheduler too. That's the consistent bottom line: the scheduling abstraction is the weak part; the lock (the `Mutex`, renewal, release by owner) is what's worth having.
 
