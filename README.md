@@ -331,7 +331,7 @@ I built what the brief asks for, and kept the contracts small. The abstraction s
 - **The API is worse than needed.** It has to fit every engine, so it's less expressive than Laravel's fluent API. (Honestly, I like Laravel's better.)
 - **Upgrades still break you,** just in the adapter instead of the app. The coupling has moved, not disappeared.
 - **It costs the team.** Everyone knows `Schedule::command()->daily()`, nobody knows this API, and there's one more place to look when a task doesn't run.
-- **It doesn't make the swap free.** To use what the new engine does better, the adapter (and often the `Scheduler` contract) changes anyway. Until then you only get what both engines can do.
+- **The swap is free only within what both engines share.** Then it really is just a new adapter and a binding, with no change in the app. But the contract can only offer what both engines can do, and the moment you want something one of them does better, the adapter (and often the `Scheduler` contract) has to change.
 - **The swap is already cheap without it.** Scheduling is isolated by convention: definitions in `routes/console.php`, the work in `app/Console/Commands` and `app/Jobs`. Moving to crunz means rewriting that one file of definitions; the commands and jobs stay.
 - **Plain-class tasks don't need the abstraction.** Laravel schedules an invokable class directly (`Schedule::call(new SendDailyReport)`) or a job (`Schedule::job(new SendDailyReport)`), so testable task logic is available without our `Scheduler`.
 - **The switch rarely happens,** and the cost of the abstraction is paid every day until it does.

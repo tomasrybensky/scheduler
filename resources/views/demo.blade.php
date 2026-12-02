@@ -99,7 +99,7 @@
         <p>I built it because the brief asks for it, and I'd question it for the scheduler specifically (not adapters in general):</p>
         <ul class="ticks-list" style="margin-top:4px">
           <li><b>It's paid for now, for a swap that may never come:</b> more code to maintain, an API less expressive than Laravel's, one more layer to read and learn.</li>
-          <li><b>It doesn't make the swap free.</b> To use what the new engine does better, the adapter changes anyway, and until then you only get what both engines can do.</li>
+          <li><b>The swap is free only within what both engines share.</b> Then it really is just a new adapter and a binding. But the contract can only offer what both engines can do, and the moment you want something one does better, the adapter (and often the contract) has to change.</li>
           <li><b>The swap is already cheap without it.</b> Scheduling is isolated by convention: definitions in <code>routes/console.php</code>, work in <code>app/Console/Commands</code> and <code>app/Jobs</code>. Moving to crunz rewrites one file.</li>
           <li><b>Plain-class tasks don't need it.</b> Laravel schedules an invokable class with <code>Schedule::call(new SendDailyReport)</code>, or a job with <code>Schedule::job(...)</code>.</li>
         </ul>
