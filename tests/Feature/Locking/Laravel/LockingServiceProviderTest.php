@@ -23,6 +23,7 @@ it('resolves the cache lock mutex on the redis lock store when configured', func
 
 it('refuses to boot with a lock store that is not database or redis backed', function () {
     config(['locking.store' => 'array']);
+    app()->forgetInstance(Mutex::class); // Laravel's Schedule may have resolved it at boot, through the binding
 
     expect(fn () => app(Mutex::class))
         ->toThrow(InvalidArgumentException::class, 'Unsupported lock store [array]: Lock store must use the database or redis cache driver');
@@ -30,6 +31,7 @@ it('refuses to boot with a lock store that is not database or redis backed', fun
 
 it('refuses to boot with an undefined lock store', function () {
     config(['locking.store' => 'missing']);
+    app()->forgetInstance(Mutex::class); // Laravel's Schedule may have resolved it at boot, through the binding
 
     expect(fn () => app(Mutex::class))->toThrow(InvalidArgumentException::class);
 });

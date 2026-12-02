@@ -17,4 +17,19 @@ return [
 
     'store' => env('LOCK_STORE', 'locks'),
 
+    /*
+    |--------------------------------------------------------------------------
+    | Laravel's own scheduler
+    |--------------------------------------------------------------------------
+    |
+    | The light option: bind the Mutex into Laravel's scheduler, so plain
+    | Schedule::command(...)->withoutOverlapping()->onOneServer() uses the lock
+    | store above, and foreground tasks release their lock by owner. Tasks
+    | registered through App\Scheduling\Scheduler don't need it: our runner
+    | takes their locks itself.
+    |
+    */
+
+    'bind_laravel_scheduler' => (bool) env('LOCK_BIND_LARAVEL_SCHEDULER', true),
+
 ];

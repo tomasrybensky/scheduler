@@ -2,7 +2,13 @@
 
 namespace App\Locking\Laravel;
 
+use App\Locking\Laravel\Scheduling\LockStoreSchedulingMutex;
+use App\Locking\Laravel\Scheduling\OwnedEventMutex;
 use App\Locking\Mutex;
+use Illuminate\Console\Scheduling\EventMutex;
+use Illuminate\Console\Scheduling\SchedulingMutex;
+use Illuminate\Contracts\Cache\LockProvider;
+use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\ServiceProvider;
 use InvalidArgumentException;
@@ -20,6 +26,25 @@ class LockingServiceProvider extends ServiceProvider
         $this->app->bindIf(ClockInterface::class, CarbonClock::class, shared: true);
 
         $this->app->singleton(Mutex::class, fn (): Mutex => self::mutexForStore(config('locking.store')));
+
+        if (config('locking.bind_laravel_scheduler')) {
+            $this->app->singleton(EventMutex::class, fn (Application $app): EventMutex => new OwnedEventMutex(
+                $app->make(Mutex::class),
+                self::lockProvider(config('locking.store')),
+            ));
+            $this->app->singleton(SchedulingMutex::class, fn (Application $app): SchedulingMutex => new LockStoreSchedulingMutex($app->make(Mutex::class)));
+        }
+    }
+
+    private static function lockProvider(mixed $store): LockProvider
+    {
+        $provider = Cache::store(is_string($store) ? $store : null)->getStore();
+
+        if (! $provider instanceof LockProvider) {
+            throw new InvalidArgumentException('The lock store must support atomic locks.');
+        }
+
+        return $provider;
     }
 
     /**

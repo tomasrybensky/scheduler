@@ -23,7 +23,7 @@ function lockLab(): LockLab
     );
 }
 
-test('the stolen lock: Laravel deletes B\'s lock and lets C in; ours keeps B\'s lock and skips C', function () {
+test('the stolen lock: Laravel deletes B\'s lock and lets C in; bound and ours keep B\'s lock and skip C', function () {
     $trace = lockLab()->run('stolen', 'test1');
     [$aStarts, , $bTakesOver, $aReleases, $cTries] = $trace['steps'];
 
@@ -39,15 +39,19 @@ test('the stolen lock: Laravel deletes B\'s lock and lets C in; ours keeps B\'s 
         ->and($cTries['laravel']['returned'])->toBeTrue()
         ->and($cTries['laravel']['tone'])->toBe('bad')
         ->and($cTries['ours']['returned'])->toBeFalse()
-        ->and($cTries['ours']['tone'])->toBe('good');
+        ->and($cTries['ours']['tone'])->toBe('good')
+        // the light option, bound into Laravel's scheduler: A's own handle can't delete B's lock either
+        ->and($aReleases['bound']['row']['owner'])->toBe($bTakesOver['bound']['row']['owner'])
+        ->and($cTries['bound']['returned'])->toBeFalse();
 });
 
-test('the crashed task: Laravel stays blocked on its 24 h lease; ours recovers after one short lease', function () {
+test('the crashed task: Laravel and the binding stay blocked on the 24 h lease; ours recovers after one short lease', function () {
     $trace = lockLab()->run('crashed', 'test2');
     $bIsDue = $trace['steps'][2];
 
     expect($trace['steps'][0]['laravel']['row']['expiresIn'])->toBeGreaterThan(86_000)
         ->and($bIsDue['laravel']['returned'])->toBeFalse()
+        ->and($bIsDue['bound']['returned'])->toBeFalse()   // no renewal: the binding keeps Laravel's lease
         ->and($bIsDue['ours']['returned'])->toBeTrue();
 });
 

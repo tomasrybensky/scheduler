@@ -4,7 +4,8 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="csrf-token" content="{{ csrf_token() }}">
-    <title>Scheduler &amp; Mutex: scheduled tasks that never overlap</title>
+    <title>Scheduler &amp; Mutex: how I solved the take-home</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
     <meta name="description" content="Framework-independent scheduled tasks for Laravel, with a mutex only its owner can release. Live demo on real locks.">
     @vite(['resources/css/demo.css', 'resources/js/demo.js'])
 </head>
@@ -14,12 +15,12 @@
 <section class="hero">
   <div class="wrap">
     <div>
-      <span class="pill live">Live demo on Laravel Cloud</span>
-      <h1 style="margin-top:16px">Scheduled tasks that <em>never overlap</em>, even when they run late or crash.</h1>
-      <p>Write scheduled work as plain PHP classes. Lock it with a mutex only its owner can release. Laravel still decides <b style="color:#fff">when</b>; we decide <b style="color:#fff">how</b>.</p>
-      <a class="btn go" href="#try">Try it live ↓</a>
+      <span class="pill live">Take-home solution · live on Laravel Cloud</span>
+      <h1 style="margin-top:16px">How I solved it: a scheduler you can swap, and a mutex <em>only its owner</em> can release.</h1>
+      <p>The brief asked for Scheduler and Mutex interfaces that don't tie the app to Laravel, plus a working Laravel implementation. This page walks through how I read it, where Laravel is actually fine, what I built, and lets you try the claims on real locks.</p>
+      <a class="btn go" href="#brief">How I read the brief ↓</a>
+      <a class="btn ghost" href="#try">Try it live</a>
       <a class="btn ghost" href="{{ $repoUrl }}">Source on GitHub</a>
-      <a class="btn ghost" href="{{ $repoUrl }}#readme">README</a>
     </div>
     <div>
       <!-- Laravel: A outlives its lease, B takes it, A's finish deletes B's lock, C joins -->
@@ -46,12 +47,76 @@
   </div>
 </section>
 
+<!-- ============ THE BRIEF ============ -->
+<section id="brief" style="background:#fff">
+  <div class="wrap">
+    <div class="eyebrow">1 · The brief and how I read it</div>
+    <h2>What you asked for, and the assumptions I made</h2>
+    <p class="lead">The brief is deliberately open, so the first job was to decide what it really asks and where it's vague. These are my readings; we can challenge them on the call.</p>
+
+    <div class="g2">
+      <div class="card">
+        <span class="tag l">The brief</span>
+        <ul class="ticks-list">
+          <li><b>Stay independent</b> of concrete implementations and third-party libraries: proxies and adapters.</li>
+          <li><b>Laravel's scheduler now</b>, with an open path to <b>crunz</b>.</li>
+          <li><b>Your own mutex</b>, because Laravel's is unreliable.</li>
+          <li><b>Interfaces for Scheduler and Mutex</b> in full detail, parameter types included, plus a <b>working Laravel implementation</b>.</li>
+          <li>Schedule and run crons/jobs at a given time; <b>crontab syntax is enough</b>.</li>
+        </ul>
+      </div>
+      <div class="card">
+        <span class="tag o">How I read it</span>
+        <ul class="ticks-list">
+          <li><b>Several servers share one lock store.</b> That's where a mutex matters, and a design correct there is correct on one server too.</li>
+          <li><b>"Unreliable" needed checking first.</b> Laravel's scheduler lock fails in narrower cases than it sounds, so section 2 is fair to Laravel.</li>
+          <li><b>"Own mutex" = our own contract, not our own lock algorithm.</b> The Laravel implementation runs on Laravel's atomic locks.</li>
+          <li><b>"crony/joby" = scheduled tasks</b>, not queue jobs. Queues are a separate concern; section 2 shows how they fit.</li>
+          <li><b>Laravel 13</b>, while the brief links the 12.x docs.</li>
+        </ul>
+      </div>
+    </div>
+
+    <h3 class="subhead">My stance: replace the mutex only when it's needed</h3>
+    <p class="lead" style="font-size:15px">Laravel's lock is fine for most apps. When it isn't, there are two levels of fix, and both are built here.</p>
+    <div class="ladder">
+      <div class="rung r1">
+        <div class="lvl">0</div>
+        <h4>Laravel as it ships</h4>
+        <p>Fine with a shared cache, tasks that finish before their next run, and queued jobs with <code>WithoutOverlapping</code>.</p>
+        <div class="cost">cost: nothing</div>
+      </div>
+      <div class="rung r2">
+        <div class="lvl">1</div>
+        <h4>Bind our Mutex into Laravel's scheduler</h4>
+        <p>Your schedule stays plain Laravel. Locks go to a dedicated, checked store; <code>onOneServer()</code> and foreground tasks release by owner. Can't help background tasks or renew a lease.</p>
+        <div class="cost">cost: ~100 lines, no new API</div>
+      </div>
+      <div class="rung r3">
+        <div class="lvl">2</div>
+        <h4>Our Scheduler, runner and Task</h4>
+        <p>What the brief asks for: the engine can change (crunz), every task releases by owner, long tasks renew their lease.</p>
+        <div class="cost">cost: a new API, Laravel extras re-exposed by hand</div>
+      </div>
+    </div>
+    <p class="fine">The brief asks for level 2, so it's built in full. Level 1 is the lighter answer to the mutex half, built so you can pick. The lock lab in section 7 runs all three side by side.</p>
+
+    <h3 class="subhead">Questions I'd ask you</h3>
+    <div class="bul">
+      <span>How many servers or containers run the scheduler?</span>
+      <span>Which cache store, and is Redis shared with the cache?</span>
+      <span>What did "unreliable" look like: duplicate runs, stuck tasks?</span>
+      <span>Is the move to crunz (or off Laravel) a real plan?</span>
+    </div>
+  </div>
+</section>
+
 <!-- ============ PROBLEM ============ -->
 <section>
   <div class="wrap">
-    <div class="eyebrow">1 · The problem</div>
+    <div class="eyebrow">2 · The problem</div>
     <h2>Laravel's scheduler is fine, until a frequent task must not overlap</h2>
-    <p class="lead">The brief: interfaces for a scheduler and a mutex, so the engine can be swapped (Laravel → crunz), and a replacement for Laravel's unreliable mutex. First, a fair look at where Laravel is actually unreliable.</p>
+    <p class="lead">Before replacing anything, a fair look at where Laravel's scheduler lock is actually unreliable, and where it isn't.</p>
 
     <div class="fair">
       <span class="big">👍</span>
@@ -123,7 +188,7 @@ class GenerateReport implements ShouldQueue, ShouldBeUniqueUntilProcessing
 <!-- ============ WHAT WE BUILT ============ -->
 <section style="background:#fff">
   <div class="wrap">
-    <div class="eyebrow">2 · What we built</div>
+    <div class="eyebrow">3 · What we built</div>
     <h2>Laravel decides <span style="color:var(--lara)">when</span>. We decide <span style="color:var(--ours)">how</span>.</h2>
     <p class="lead">Two small contracts and one runner. Every task runs in its own process, under two locks, in a shared database.</p>
 
@@ -157,7 +222,7 @@ class GenerateReport implements ShouldQueue, ShouldBeUniqueUntilProcessing
 <!-- ============ SCHEDULER ============ -->
 <section>
   <div class="wrap">
-    <div class="eyebrow">3 · Scheduler</div>
+    <div class="eyebrow">4 · Scheduler</div>
     <h2>Tasks as plain classes, not framework glue</h2>
     <p class="lead">The main value isn't the scheduling call. It's the <b>task</b>: one class, one method, dependencies injected, no Laravel types.</p>
     <div class="g2">
@@ -275,7 +340,7 @@ php artisan scheduler:run-task reports.daily --scheduled   <span class="cm"># wh
 <!-- ============ MUTEX ============ -->
 <section style="background:#fff">
   <div class="wrap">
-    <div class="eyebrow">4 · Mutex</div>
+    <div class="eyebrow">5 · Mutex</div>
     <h2>Why Laravel unlocks by key, and why we don't</h2>
     <p class="lead"><code>Cache::lock()</code> itself is solid. The problem is <b>who releases</b>. In Laravel's scheduler, it isn't the process that took the lock.</p>
 
@@ -301,6 +366,27 @@ php artisan scheduler:run-task reports.daily --scheduled   <span class="cm"># wh
       <div class="flip"><div class="top"><b>Laravel</b>24 h default TTL</div><div class="why">makes sense: crash can't unlock</div><div class="bot"><b>Ours</b>TTL sized to task, renewed while running</div></div>
       <div class="flip"><div class="top"><b>Laravel</b>any cache store</div><div class="why">makes sense: zero config</div><div class="bot"><b>Ours</b>a dedicated database or Redis store; boot fails otherwise</div></div>
       <div class="flip"><div class="top"><b>Laravel</b>overlap &amp; one-server off</div><div class="why">makes sense: one server</div><div class="bot"><b>Ours</b>both on by default</div></div>
+    </div>
+    <h3 class="subhead">The light option: swap it by binding</h3>
+    <p class="lead" style="font-size:15px">Laravel's scheduler takes its two mutexes from the container if they're bound (<code>Schedule.php:152</code>). So our Mutex can replace Laravel's without our Scheduler or Task classes. It's on by default here (<code>LOCK_BIND_LARAVEL_SCHEDULER</code>).</p>
+    <div class="g2">
+      <div class="cmpcol">
+<pre><span class="cm">// LockingServiceProvider (already in this repo)</span>
+$this->app->singleton(EventMutex::class, fn ($app) =>
+    new OwnedEventMutex($app->make(Mutex::class), $lockStore));     <span class="cm">// withoutOverlapping()</span>
+$this->app->singleton(SchedulingMutex::class, fn ($app) =>
+    new LockStoreSchedulingMutex($app->make(Mutex::class)));       <span class="cm">// onOneServer()</span>
+
+<span class="cm">// your schedule stays plain Laravel</span>
+Schedule::command('reports:daily')
+    ->everyFiveMinutes()
+    ->withoutOverlapping(10)
+    ->onOneServer();</pre>
+      </div>
+      <div class="cmpcol">
+        <div class="mini" style="margin-bottom:12px"><span class="ic">✅</span><div><h4>What binding fixes</h4><p>The <b>store</b>: dedicated and checked at boot. <b><code>onOneServer()</code></b>: fully, it only claims a minute. <b>Foreground tasks</b>: <code>create()</code> keeps the lock handle and <code>forget()</code> releases through it, in the same <code>schedule:run</code> process, so a late finish can't delete the next run's lock.</p></div></div>
+        <div class="mini"><span class="ic">⚠️</span><div><h4>What it can't fix</h4><p><b>Background tasks</b>: <code>runInBackground()</code> releases from a separate <code>schedule:finish</code> process that gets only the lock's name, so it's by key again. <b>Renewal</b>: <code>EventMutex</code> can't extend a lease, so it stays whole minutes.</p></div></div>
+      </div>
     </div>
     <h3 class="subhead">How you use it</h3>
     <div class="g2">
@@ -360,7 +446,7 @@ the database or redis cache driver; [Illuminate\Cache\FileStore] given.</span></
 <!-- ============ IN THE CODE ============ -->
 <section>
   <div class="wrap">
-    <div class="eyebrow">5 · In the code</div>
+    <div class="eyebrow">6 · In the code</div>
     <h2>Small core, thin adapters</h2>
     <p class="lead">The core has no Laravel imports (an architecture test enforces it). Laravel appears only in the adapters, so a crunz adapter replaces one folder.</p>
     <div class="filemap">
@@ -382,6 +468,7 @@ the database or redis cache driver; [Illuminate\Cache\FileStore] given.</span></
           <li><code>RunTaskCommand</code><small>the process that runs one task through <code>TaskRunner</code></small></li>
           <li><code>CacheLockMutex</code> · <code>CacheLock</code><small>Laravel's atomic cache locks, owner kept in the handle</small></li>
           <li><code>LockingServiceProvider</code><small>LOCK_STORE → Mutex; refuses non-durable stores</small></li>
+          <li><code>OwnedEventMutex</code> · <code>LockStoreSchedulingMutex</code><small>the light option: our Mutex bound into Laravel's own scheduler</small></li>
         </ul>
       </div>
       <div class="fm demo">
@@ -405,28 +492,34 @@ the database or redis cache driver; [Illuminate\Cache\FileStore] given.</span></
 <!-- ============ LOCK LAB ============ -->
 <section id="try">
   <div class="wrap" data-lab data-url="{{ route('demo.lab', ['scenario' => '__s__']) }}">
-    <div class="eyebrow">6 · Try it</div>
-    <h2>Lock lab <span class="pill live" style="vertical-align:middle">real {{ $lockStoreLabel }}</span></h2>
-    <p class="lead">The same steps run against Laravel's scheduler mutex (<code>CacheEventMutex</code>, the class behind <code>withoutOverlapping()</code>) and against ours, on the same lock table. Every outcome is the return value of a real lock call; every row is read back from the table.</p>
+    <div class="eyebrow">7 · Try it</div>
+    <h2>Lock lab: three ways, same locks <span class="pill live" style="vertical-align:middle">real {{ $lockStoreLabel }}</span></h2>
+    <p class="lead">The same steps, three ways, on the same lock table: Laravel's scheduler mutex as it ships (<code>CacheEventMutex</code>, behind <code>withoutOverlapping()</code>), the light option (our Mutex bound into Laravel's scheduler, one instance per process like real <code>schedule:run</code>s), and our runner's Mutex. Every outcome is the return value of a real lock call; every row is read back from the table.</p>
 
     <div class="toggle" data-lab-scenarios>
       <span class="on" data-scenario="stolen">The stolen lock</span>
       <span data-scenario="crashed">The crashed task</span>
     </div>
-    <p class="labnote" data-lab-intro="stolen">A's lease runs out while it is still working; B takes over; then A finishes and releases. Lease {{ $leaseSeconds }} s on both sides (Laravel's minimum is one minute, shortened so you don't wait; same code path).</p>
-    <p class="labnote" data-lab-intro="crashed" hidden>A crashes while holding the lock (OOM, a killed container, a deploy). Laravel keeps its default 24 h lease; ours uses a {{ $leaseSeconds }} s lease that a running task would keep renewing.</p>
+    <p class="labnote" data-lab-intro="stolen">A's lease runs out while it is still working; B takes over; then A finishes and releases. Lease {{ $leaseSeconds }} s on every side (<code>withoutOverlapping()</code>'s minimum is one minute, shortened so you don't wait; same code path).</p>
+    <p class="labnote" data-lab-intro="crashed" hidden>A crashes while holding the lock (OOM, a killed container, a deploy). Laravel keeps its default 24 h lease, and so does the binding, which can't renew; ours uses a {{ $leaseSeconds }} s lease that a running task would keep renewing.</p>
 
     <div class="stepper" data-lab-stepper></div>
 
-    <div class="lab">
+    <div class="lab lab3">
       <div class="labcol l">
         <h4 style="color:var(--lara)">Laravel scheduler mutex</h4>
         <div class="lablog" data-lab-log="laravel"><div class="empty">Press <b>Run the scenario</b>.</div></div>
         <div class="row-db" data-lab-row="laravel"><div class="hd">lock row</div>—</div>
         <div class="verdict" data-lab-verdict="laravel" hidden></div>
       </div>
+      <div class="labcol b">
+        <h4 style="color:var(--db)">Laravel + our Mutex bound <small class="storelbl">the light option</small></h4>
+        <div class="lablog" data-lab-log="bound"><div class="empty">Press <b>Run the scenario</b>.</div></div>
+        <div class="row-db" data-lab-row="bound"><div class="hd">lock row</div>—</div>
+        <div class="verdict" data-lab-verdict="bound" hidden></div>
+      </div>
       <div class="labcol o">
-        <h4 style="color:#047857">Our Mutex</h4>
+        <h4 style="color:#047857">Our runner's Mutex</h4>
         <div class="lablog" data-lab-log="ours"><div class="empty">Press <b>Run the scenario</b>.</div></div>
         <div class="row-db" data-lab-row="ours"><div class="hd">lock row</div>—</div>
         <div class="verdict" data-lab-verdict="ours" hidden></div>
@@ -443,7 +536,7 @@ the database or redis cache driver; [Illuminate\Cache\FileStore] given.</span></
 <!-- ============ RACE ============ -->
 <section style="background:#fff">
   <div class="wrap" data-race data-url="{{ route('demo.race') }}">
-    <div class="eyebrow">7 · Try it</div>
+    <div class="eyebrow">8 · Try it</div>
     <h2>Two servers, one minute <span class="pill live" style="vertical-align:middle">live</span></h2>
     <p class="lead">Laravel's <code>onOneServer()</code> handles this too, <b>if every server shares the cache</b>. The difference shows when they don't. Press the button: real processes, <b>host A</b> and <b>host B</b>, fire the same minute.</p>
 
@@ -496,7 +589,7 @@ the database or redis cache driver; [Illuminate\Cache\FileStore] given.</span></
 <!-- ============ RUN TWICE ============ -->
 <section>
   <div class="wrap" data-slow data-start-url="{{ route('demo.slow.start') }}" data-show-url="{{ route('demo.slow.show', ['runId' => '__id__']) }}" data-lease="3" data-seconds="{{ $slowSeconds }}">
-    <div class="eyebrow">8 · Try it</div>
+    <div class="eyebrow">9 · Try it</div>
     <h2>Run it twice <span class="pill live" style="vertical-align:middle">live</span></h2>
     <p class="lead">A {{ $slowSeconds }}-second task on a 3-second lease, which it renews every second with <code>$context-&gt;refreshLock()</code>. Start it, then start it again while it runs.</p>
     <div class="rt">
@@ -510,10 +603,10 @@ the database or redis cache driver; [Illuminate\Cache\FileStore] given.</span></
 <!-- ============ TRADE-OFFS ============ -->
 <section style="background:#fff">
   <div class="wrap">
-    <div class="eyebrow">9 · Honest trade-offs</div>
+    <div class="eyebrow">10 · Honest trade-offs</div>
     <h2>Would I ship this?</h2>
     <div class="scale">
-      <div class="verdictcard y"><h3>Mutex: yes</h3><ul><li>fixes a real production failure</li><li>useful beyond the scheduler</li><li>thin: Laravel's own atomic locks underneath</li></ul></div>
+      <div class="verdictcard y"><h3>Mutex: when it's needed</h3><ul><li>Laravel's lock is fine for most apps: don't replace it by reflex</li><li>a frequent task that must not overlap, or a store you can't trust: bind it (level 1)</li><li>background tasks or long runs that need renewal: our runner (level 2)</li><li>thin either way: Laravel's own atomic locks underneath, useful beyond the scheduler</li></ul></div>
       <div class="verdictcard m"><h3>Scheduler: only if the engine change is real</h3><ul><li>loses Laravel extras unless re-exposed</li><li>new API for the team to learn</li><li>pays off with modules, tenants, runtime-defined tasks</li></ul></div>
     </div>
     <p style="margin-top:18px;font-size:14px;color:var(--ink2)"><b>Next:</b> queued tasks (<code>QueuedTask</code> marker) · crunz adapter · sub-minute tasks</p>

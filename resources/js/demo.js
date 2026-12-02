@@ -77,7 +77,7 @@ function lockLab(root) {
         stepper.replaceChildren();
         nextButton.disabled = true;
 
-        for (const side of ['laravel', 'ours']) {
+        for (const side of ['laravel', 'bound', 'ours']) {
             root.querySelector(`[data-lab-log="${side}"]`).replaceChildren(
                 el('div', { class: 'empty' }, 'Press ', el('b', {}, 'Run the scenario'), '.'),
             );
@@ -114,7 +114,7 @@ function lockLab(root) {
             ]),
         );
 
-        for (const side of ['laravel', 'ours']) {
+        for (const side of ['laravel', 'bound', 'ours']) {
             const log = root.querySelector(`[data-lab-log="${side}"]`);
             log.replaceChildren(
                 ...steps.slice(0, step + 1).map((s, index) => {
@@ -136,7 +136,7 @@ function lockLab(root) {
             verdict.hidden = !last;
 
             if (last) {
-                const good = side === 'ours';
+                const good = steps[steps.length - 1][side].tone === 'good';
                 verdict.className = `verdict ${good ? 'good' : 'bad'}`;
                 verdict.textContent = `${good ? '✓' : '✗'} ${trace.verdict[side]}`;
             }
