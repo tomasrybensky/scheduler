@@ -4,15 +4,15 @@ namespace App\Locking\Laravel;
 
 use App\Locking\Mutex;
 use Illuminate\Contracts\Foundation\Application;
-use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Redis;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\ServiceProvider;
 use InvalidArgumentException;
 use Psr\Clock\ClockInterface;
 
 /**
- * Wires the framework-free Mutex into Laravel. The store is an explicit choice (config/locking.php);
- * an unknown store fails loudly instead of silently falling back to something local.
+ * Wires the framework-free Mutex into Laravel. The lock store is an explicit cache store name
+ * (config/locking.php); an undefined or non-durable store fails loudly instead of silently
+ * falling back to the default cache or something local.
  */
 class LockingServiceProvider extends ServiceProvider
 {
@@ -23,19 +23,15 @@ class LockingServiceProvider extends ServiceProvider
         $this->app->singleton(Mutex::class, function (Application $app): Mutex {
             $store = config('locking.store');
 
-            return match ($store) {
-                'database' => new DatabaseMutex(
-                    DB::connection(config('locking.database.connection')),
-                    $app->make(ClockInterface::class),
-                    config('locking.database.table'),
-                    config('locking.database.prune_lottery'),
-                ),
-                'redis' => new RedisMutex(
-                    Redis::connection(config('locking.redis.connection')),
-                    $app->make(ClockInterface::class),
-                ),
-                default => throw new InvalidArgumentException('Unsupported lock store ['.(is_scalar($store) ? $store : gettype($store)).'].'),
-            };
+            if (! is_string($store) || $store === '') {
+                throw new InvalidArgumentException('Set locking.store (LOCK_STORE) to a cache store name.');
+            }
+
+            try {
+                return new CacheLockMutex(Cache::store($store)->getStore(), $app->make(ClockInterface::class));
+            } catch (InvalidArgumentException $e) {
+                throw new InvalidArgumentException("Unsupported lock store [{$store}]: {$e->getMessage()}", previous: $e);
+            }
         });
     }
 }

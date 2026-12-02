@@ -7,14 +7,14 @@ use Illuminate\Support\Facades\Schema;
 return new class extends Migration
 {
     /**
-     * Run the migrations.
+     * Laravel's cache lock schema, used by the dedicated "locks" cache store.
      */
     public function up(): void
     {
         Schema::create('mutex_locks', function (Blueprint $table) {
-            $table->string('name', 191)->primary();
-            $table->string('owner', 64);
-            $table->unsignedBigInteger('expires_at')->index()->comment('Unix time in milliseconds');
+            $table->string('key')->primary();
+            $table->string('owner');
+            $table->bigInteger('expiration')->index()->comment('Unix time in seconds');
         });
     }
 
