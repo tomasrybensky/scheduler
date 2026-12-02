@@ -1,6 +1,6 @@
 # Scheduler & Mutex: framework-independent scheduling on Laravel
 
-A take-home solution: two small contracts, `Scheduler` and `Mutex`, that the application depends on instead of Laravel, a working Laravel implementation, and our own mutex. The mutex replaces Laravel's scheduler mutex, which can release another process's lock, blocks a crashed task for up to 24 hours, and silently fails open when misconfigured.
+A take-home solution: two small contracts, `Scheduler` and `Mutex`, that the application depends on instead of Laravel, a working Laravel implementation, and a mutex that replaces Laravel's *scheduler* mutex, which can release another process's lock, blocks a crashed task for up to 24 hours, and silently fails open when misconfigured. Laravel's atomic locks themselves are fine, so the mutex is a thin adapter over them on a dedicated, durable store; what changes is that our runner keeps the lock it acquired and releases it itself.
 
 The idea in one sentence: **Laravel only decides *when* a task is due; our runner decides *how* it runs**. It takes the locks, runs the task and releases the locks. That makes the locking correct, and it means switching to crunz changes only the "when" part.
 
@@ -37,11 +37,13 @@ Add one crontab line on every host that should run the scheduler:
 Choose the lock store in `.env`. It must be shared by **every** host that runs the scheduler:
 
 ```dotenv
-LOCK_STORE=database      # default; or: redis
-LOCK_DB_CONNECTION=      # optional: a dedicated DB connection for locks
-REDIS_LOCKS_DB=2         # redis store only: its own database, never the cache's
+LOCK_STORE=locks         # a cache store from config/cache.php: locks (database, default) or locks_redis
+LOCK_DB_CONNECTION=      # locks store only, optional: a dedicated DB connection for locks
+REDIS_LOCKS_DB=2         # locks_redis only: its own database, never the cache's
 REDIS_LOCKS_URL=         # optional; REDIS_URL is deliberately NOT used for locks (its path would override the database)
 ```
+
+Only stores using the `database` or `redis` cache driver are accepted. Anything else (`file`, `array`, `memcached`, an undefined name, ...) throws when the `Mutex` is resolved, so a misconfiguration can't silently fall back to local locks.
 
 Try it:
 
@@ -151,8 +153,9 @@ A manual run never claims the one-server slot. Otherwise it would be refused bec
 ┌──────────────────────────────────────┴───────────────────────────────────────┐
 │ Laravel adapters   App\Scheduling\Laravel: LaravelScheduler, RunTaskCommand, │
 │                                            SchedulingServiceProvider         │
-│                    App\Locking\Laravel:    DatabaseMutex (query builder),    │
-│                                            RedisMutex (phpredis connection), │
+│                    App\Locking\Laravel:    CacheLockMutex + CacheLock        │
+│                                            (Laravel's atomic locks on the    │
+│                                            "locks" or "locks_redis" store),  │
 │                                            LockingServiceProvider,           │
 │                                            CarbonClock                       │
 └──────────────────────────────────────────────────────────────────────────────┘
@@ -192,12 +195,18 @@ FREE ──A: acquire()──► HELD(owner=A, expires_at>now) ──A: release(
                                                        afterwards: A.refresh() → LockLost, A.release() → false
 ```
 
-Every acquire generates a new random 128-bit owner token. Refresh and release act only on **the owner's unexpired** lock, in one atomic statement:
+Every acquire generates a new random 128-bit owner token and hands it to Laravel's lock as the owner. `CacheLockMutex` keeps the returned `Illuminate\Cache\Lock` inside a `CacheLock` handle, so refresh and release always go through the object that acquired the lock. Laravel does the atomic work:
 
-- **Database** (Laravel query builder): `update()`/`delete()` scoped to `name`, `owner` and `expires_at > now`. Acquiring is `insertOrIgnore()`; if the row exists, an `update()` scoped to `expires_at <= now` takes over an expired lock. MySQL reports *changed* rather than matched rows, so a refresh that doesn't move the expiry is confirmed with an `exists()` query. Tested on SQLite and MySQL; the builder also targets PostgreSQL.
-- **Redis:** `SET key owner NX PX ttl`, plus small Lua scripts for refresh and release that act only when the stored value is still the caller's owner token.
+- **Database** (`locks` store, table `mutex_locks` in Laravel's lock schema: `key`, `owner`, `expiration` in whole seconds): acquiring is `insertOrIgnore()`; if the row exists, an `update()` scoped to "expired" takes over. Refresh is an `update()` scoped to key, owner and `expiration > now`; release deletes by key and owner. Expired rows are pruned by a lottery inside acquire (2 in 100). Tested on SQLite and MySQL; the builder also targets PostgreSQL.
+- **Redis** (`locks_redis` store, the separate `locks` connection): `SET key owner EX ttl NX`, plus Laravel's Lua scripts for refresh and release that act only when the stored value is still the caller's owner token.
 
-Both stores pass **the same contract test suite** (`tests/Feature/Locking/MutexContractTest.php`). The in-memory test double used by the unit tests passes it too.
+Three quirks come with Laravel's locks, all accepted:
+
+- **Whole-second precision.** `expiresAt()` is computed on our side (PSR-20 clock), truncated to the second and taken before the store call, so it is never later than the expiry the store enforces.
+- **Refreshes are throttled to one per second.** Laravel's database refresh counts *changed* rows, and MySQL doesn't count a row whose value didn't change, so a second refresh within the same second would report a lost lock and abort a healthy task. `CacheLock::refresh()` is therefore a no-op within one second of the previous successful refresh (or the acquire); otherwise a failed refresh throws `LockLost`. A TTL change requested inside that second is dropped too.
+- **Releasing your own expired lock may return `true`.** The database store deletes by owner without checking expiry. It still can't release a lock someone else took over, which is the property that matters.
+
+Every store passes **the same contract test suite** (`tests/Feature/Locking/MutexContractTest.php`). The in-memory test double used by the unit tests passes it too.
 
 ---
 
@@ -211,12 +220,12 @@ Each of these was a real choice. The alternatives are in the right-hand column.
 | D1 | Scheduler shape | Definitions as data: one `schedule(id, cron, Target, options)` method | A fluent proxy mirroring Laravel (large surface every adapter must implement, copies Laravel's design); our own engine (rewrites cron, timezones and DST, against the brief) |
 | D2 | Where locking lives | In our `TaskRunner`, in the `run-task` process | Bridging our mutex into Laravel's `EventMutex`. `forget(Event)` gets no lock handle, so ownership is lost again, and with `runInBackground()` the release happens in another process (`schedule:finish`) |
 | D3 | Mutex API | `acquire(): ?Lock` with owner-checked `refresh()` / `release()`, plus `synchronized()` | Boolean `acquire(key)` / `release(key)` (anyone can release any key, which is Laravel's flaw); callback-only (no lease renewal) |
-| D4 | Lock stores | `DatabaseMutex` (default) and `RedisMutex` | Native DB locks (`GET_LOCK`, advisory: hold a connection for the whole job, break with poolers, no SQLite); `flock` (one machine only) |
+| D4 | Lock stores | Database (default) and Redis, both through Laravel's atomic locks | Native DB locks (`GET_LOCK`, advisory: hold a connection for the whole job, break with poolers, no SQLite); `flock` (one machine only) |
 | D5 | What runs | `TaskTarget` (class of `Task`, resolved when due) and `CommandTarget` (argv, no shell) | A command string (escaping and injection); closures (no stable identity, can't run in another process without serialization); a `Task` instance (would cross a process boundary and be built every minute) |
 | D6 | TTL and renewal | TTL per task, sized to its maximum runtime; long tasks call `refreshLock()` | Automatic renewal with `pcntl` `SIGALRM` (needs the extension, delayed while waiting on a slow query or I/O); a supervisor process (more moving parts) |
 | D7 | Overlap vs one server | Two locks, **both on by default** | Laravel's defaults (both off) fit one scheduler instance with infrequent tasks. We assume several hosts, where duplicates are almost always a bug, and the insurance costs one write per run |
 | — | Naming | `Task`, not `Job` | "Job" means a queue job in Laravel. These tasks never touch a queue or the `jobs` table |
-| — | Where the stores live | **Contracts framework-free, stores are Laravel adapters** (`App\Locking\Laravel`): query builder and Laravel's phpredis connection | Framework-free stores on plain PDO and phpredis. That only pays off when leaving Laravel entirely; switching the scheduler to crunz keeps the Laravel app. The code depends on the `Mutex` port, so an adapter may use the framework, and the shared contract suite keeps any rewrite honest |
+| — | Where the stores live | **One `CacheLockMutex` adapter over Laravel's atomic locks on a dedicated durable store (whitelisted):** `locks` (database) or `locks_redis`. The contracts stay framework-free; Laravel's locks were never the problem, the scheduler's use of them was. Accepted quirks: whole-second precision, a 1-second refresh throttle, and releasing your own expired lock returns `true` | Our own query-builder and Redis stores (what this replaced: more code to own for the same guarantees); framework-free stores on plain PDO and phpredis (only pays off when leaving Laravel entirely; switching the scheduler to crunz keeps the Laravel app). The code depends on the `Mutex` port and the shared contract suite keeps any rewrite honest |
 | — | Folder layout | Per feature, adapters in a folder named after what they depend on (`Scheduling/Laravel`, `Locking/Laravel`, later `Scheduling/Crunz`) | An `Adapters/` level (names the role, adds a level without new information); top-level layers like `Contracts/` and `Infrastructure/` (splits each feature across the tree) |
 | — | Value objects | Plain `final readonly` classes validating in the constructor | `spatie/laravel-data` depends on Laravel, so it can't be in the core, and its strengths (request casting, validation rules) aren't needed here |
 
@@ -243,11 +252,13 @@ Laravel's defaults are reasonable for what they assume: one scheduler instance a
 
 - **Several hosts may run the scheduler.** Every host reaches the same durable lock store. A design that is correct on several hosts is also correct on one.
 - **Clocks are synced (NTP).** Lease expiry and slot keys depend on them.
+- **The lock store is one of the two dedicated stores** (`locks` or `locks_redis`), never the general cache store, so `cache:clear` on the default store doesn't touch the locks. `php artisan cache:clear locks` would, so don't.
 - **Redis, if used, can't lose lock keys:**
   - `maxmemory-policy noeviction`, because lock keys have a TTL and would be candidates for `volatile-*` eviction;
   - its own database or instance, never shared with the cache (`cache:clear` runs `FLUSHDB`);
   - persistence on. AOF `everysec` can still lose about 1 s, and async replication can lose a fresh lock on failover. That's accepted for cron.
 - **Database locks use the primary,** never a read replica. A lock taken inside an open transaction on the same connection would roll back with it, so `LOCK_DB_CONNECTION` should name a separate connection defined in `config/database.php`.
+- **One-second resolution is enough.** Leases are sized in seconds to minutes, so whole-second expiry and a refresh at most once per second cost nothing in practice.
 - **Scheduled tasks are not interactive.** A command's stdin is closed; stdout and stderr are forwarded.
 - **Built and tested on Laravel 13.44** (the brief links the 12.x docs). Other versions were not tested.
 - **A no-TTL guarantee isn't possible with these stores.** If a process pauses longer than its lease (GC, VM freeze, network partition), another process can take over while the first one still thinks it holds the lock. Strict mutual exclusion would need fencing tokens checked by the protected resource. For cron, a lease plus renewal is the usual trade-off.
@@ -313,7 +324,8 @@ php artisan test --compact     # all tests
 composer test                  # Pint check + PHPStan (level 7) + tests
 ```
 
-- **`tests/Feature/Locking/MutexContractTest.php`:** one contract suite, run against the in-memory double, the database store (SQLite) and Redis. It also runs on MySQL with `LOCK_TEST_MYSQL_DATABASE=test php artisan test` (optional `LOCK_TEST_MYSQL_HOST`, `_PORT`, `_USER`, `_PASSWORD`), using a temporary table only. It covers takeover after expiry, owner-only refresh and release, `LockLost`, lease renewal, `synchronized()`, and argument validation. The Redis cases use database 15 and are **skipped when Redis isn't reachable** (or when the connection isn't on database 15, so a misconfiguration can never flush real data).
+- **`tests/Feature/Locking/MutexContractTest.php`:** one contract suite, run against the in-memory double, `CacheLockMutex` on the `locks` store (SQLite) and on `locks_redis`. It also runs on MySQL with `LOCK_TEST_MYSQL_DATABASE=test php artisan test tests/Feature/Locking` (optional `LOCK_TEST_MYSQL_HOST`, `_PORT`, `_USER`, `_PASSWORD`), using a temporary table and a runtime cache store only. It covers takeover after expiry, owner-only refresh and release, `LockLost`, lease renewal (including a repeated refresh on MySQL), `synchronized()`, and argument validation. Laravel's locks read time through Carbon, so the cache entries move Carbon test time. The Redis cases use database 15 and are **skipped when Redis isn't reachable** (or when the connection isn't on database 15, so a misconfiguration can never flush real data).
+- **`tests/Feature/Locking/Laravel/*`:** the adapter's own behaviour (the refresh throttle, a real refresh after more than a second, the conservative `expiresAt()`, refusing non-durable stores) and the provider's wiring (`LOCK_STORE`, the whitelist, the dedicated Redis connection).
 - **`tests/Unit/Scheduling/*`:** framework-free unit tests:
   - value-object validation, and due-time and slot computation across timezones;
   - the runner: overlap, slot, manual vs scheduled runs, store down → `Failed`, release failure, unresolvable task, missing program, command exit codes.
