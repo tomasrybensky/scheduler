@@ -101,9 +101,9 @@
           <li><b>It's paid for now, for a swap that may never come:</b> more code to maintain, an API less expressive than Laravel's, one more layer to read and learn.</li>
           <li><b>The swap is free only within what both engines share.</b> Then it really is just a new adapter and a binding. But the contract can only offer what both engines can do, and the moment you want something one does better, the adapter (and often the contract) has to change.</li>
           <li><b>The swap is already cheap without it.</b> Scheduling is isolated by convention: definitions in <code>routes/console.php</code>, work in <code>app/Console/Commands</code> and <code>app/Jobs</code>. Moving to crunz rewrites one file.</li>
-          <li><b>Plain, testable task classes don't need it.</b> An Artisan command is already a class with injected dependencies, run in its own process like our tasks. A job (<code>Schedule::job(SendDailyReport::class)</code>) or an invokable class (<code>Schedule::call(SendDailyReport::class)</code>) is resolved from the container when due. What our runner adds is the locking, not the plain class.</li>
+          <li><b>Our <code>Task</code> earns its place through the lock, not the plain class.</b> An Artisan command is already a plain, testable class run in its own process. What <code>Task</code> adds is the lock it runs under (renewal, release by owner) and independence from Laravel itself. For a Laravel → crunz switch alone, commands would do: crunz can run <code>php artisan reports:daily</code> too.</li>
         </ul>
-        <p style="margin-top:8px">It does pay off when modules or plugins register their own tasks, when tasks are defined at runtime (per tenant, from the database), or when the switch is already decided. The Mutex is different: it fixes a real failure when you need it.</p>
+        <p style="margin-top:8px">It does pay off when modules or plugins register their own tasks, when tasks are defined at runtime (per tenant, from the database), or when the switch is already decided. So the part worth having is the lock: the Mutex, renewal and release by owner, when you need them.</p>
       </div>
     </div>
 
@@ -229,31 +229,46 @@ class GenerateReport implements ShouldQueue, ShouldBeUniqueUntilProcessing
 <section>
   <div class="wrap">
     <div class="eyebrow">4 · Scheduler</div>
-    <h2>Tasks as plain classes, not framework glue</h2>
-    <p class="lead">The main value isn't the scheduling call. It's the <b>task</b>: one class, one method, dependencies injected, no Laravel types.</p>
+    <h2>A task runs under its lock</h2>
+    <p class="lead">An Artisan command is already a plain, testable class, so that alone isn't a reason for our <code>Task</code>. It adds two things: the <b>lock it runs under</b> (release by owner, lease renewal through <code>TaskContext</code>) and <b>no Laravel types</b>, which only matters if you ever leave Laravel.</p>
     <div class="g2">
       <div class="cmpcol">
-        <h4><span class="tag l">Laravel</span> work and framework mixed</h4>
-<pre>// routes/console.php
-Schedule::call(function () {
-    <span class="hlr">app(ReportMailer::class)</span>->sendDaily();
-})
-    ->dailyAt('03:00')
-    <span class="hlr">->withoutOverlapping()</span>   <span style="color:#94a3b8">// 24 h lock</span>
-    <span class="hlr">->onOneServer()</span>;          <span style="color:#94a3b8">// any cache store</span></pre>
+        <h4><span class="tag l">Laravel</span> an Artisan command</h4>
+<pre>final class SendDailyReport extends <span class="hlr">Command</span>
+{
+    protected $signature = 'reports:daily';
+
+    public function handle(ReportMailer $mailer): void
+    {
+        foreach ($mailer->batches() as $batch) {
+            $mailer->send($batch);
+            <span style="color:#94a3b8">// no way to extend the lock here</span>
+        }
+    }
+}
+
+Schedule::command('reports:daily')->dailyAt('03:00')
+    <span class="hlr">->withoutOverlapping()</span>   <span style="color:#94a3b8">// 24 h lease, released by key</span>
+    ->onOneServer();</pre>
       </div>
       <div class="cmpcol">
-        <h4><span class="tag o">Ours</span> a class you can test and run anywhere</h4>
-<pre>final class SendDailyReport <span class="hl">implements Task</span>
+        <h4><span class="tag o">Ours</span> a <code>Task</code>, run by our runner</h4>
+<pre><span style="color:#94a3b8">// plain PHP, no Laravel types</span>
+final class SendDailyReport <span class="hl">implements Task</span>
 {
     public function __construct(private ReportMailer $mailer) {}
 
     public function run(<span class="hl">TaskContext $context</span>): void
     {
-        $this->mailer->sendDaily();
+        foreach ($this->mailer->batches() as $batch) {
+            $this->mailer->send($batch);
+            <span style="color:#94a3b8">// keep the short lease alive</span>
+            <span class="hl">$context->refreshLock();</span>
+        }
     }
 }
 
+<span style="color:#94a3b8">// both locks on by default</span>
 $scheduler->schedule('reports.daily', '0 3 * * *',
     new TaskTarget(SendDailyReport::class));</pre>
       </div>
@@ -613,7 +628,7 @@ the database or redis cache driver; [Illuminate\Cache\FileStore] given.</span></
     <h2>Would I ship this?</h2>
     <div class="scale">
       <div class="verdictcard y"><h3>Mutex: when it's needed</h3><ul><li>Laravel's lock is fine for most apps: don't replace it by reflex</li><li>a frequent task that must not overlap, or a store you can't trust: bind it (level 1)</li><li>background tasks or long runs that need renewal: our runner (level 2)</li><li>thin either way: Laravel's own atomic locks underneath, useful beyond the scheduler</li></ul></div>
-      <div class="verdictcard m"><h3>Scheduler: only if the engine change is real</h3><ul><li>loses Laravel extras unless re-exposed, and the adapter changes anyway on a real swap</li><li>new API for the team to learn and read</li><li>without it the swap is still small: schedule definitions live in one file, the work in Commands and Jobs</li><li>plain, testable task classes work in Laravel too: commands, <code>Schedule::job(SendDailyReport::class)</code></li><li>pays off with modules, tenants, runtime-defined tasks, or a decided switch</li></ul></div>
+      <div class="verdictcard m"><h3>Scheduler: only if the engine change is real</h3><ul><li>loses Laravel extras unless re-exposed, and the adapter changes anyway on a real swap</li><li>new API for the team to learn and read</li><li>without it the swap is still small: schedule definitions live in one file, the work in Commands and Jobs</li><li>our <code>Task</code> earns its place through the lock, not the plain class: for crunz alone, Artisan commands would do</li><li>pays off with modules, tenants, runtime-defined tasks, or a decided switch</li></ul></div>
     </div>
     <p style="margin-top:18px;font-size:14px;color:var(--ink2)"><b>Next:</b> queued tasks (<code>QueuedTask</code> marker) · crunz adapter · sub-minute tasks</p>
   </div>
