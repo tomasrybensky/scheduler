@@ -19,7 +19,7 @@ test('the page renders with the heartbeat feed', function () {
 
     $this->get('/')
         ->assertOk()
-        ->assertSee('How I solved it')
+        ->assertSee('Take-home task')
         ->assertSee('The brief and how I read it')
         ->assertSee('Lock lab')
         ->assertSee('web-1');

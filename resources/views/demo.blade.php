@@ -4,9 +4,9 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="csrf-token" content="{{ csrf_token() }}">
-    <title>Scheduler &amp; Mutex: how I solved the take-home</title>
+    <title>Scheduler &amp; Mutex: take-home solution</title>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-    <meta name="description" content="Framework-independent scheduled tasks for Laravel, with a mutex only its owner can release. Live demo on real locks.">
+    <meta name="description" content="Take-home solution: Scheduler and Mutex interfaces that don't tie the app to Laravel, with a working Laravel implementation and a live demo on real locks.">
     @vite(['resources/css/demo.css', 'resources/js/demo.js'])
 </head>
 <body>
@@ -15,34 +15,25 @@
 <section class="hero">
   <div class="wrap">
     <div>
-      <span class="pill live">Take-home solution · live on Laravel Cloud</span>
-      <h1 style="margin-top:16px">How I solved it: a scheduler you can swap, and a mutex <em>only its owner</em> can release.</h1>
-      <p>The brief asked for Scheduler and Mutex interfaces that don't tie the app to Laravel, plus a working Laravel implementation. This page walks through how I read it, where Laravel is actually fine, what I built, and lets you try the claims on real locks.</p>
+      <span class="pill live">Take-home task · PHP developer · Emorfiq</span>
+      <h1 style="margin-top:16px">Scheduler &amp; Mutex: scheduling in Laravel <em>without being tied to it</em>.</h1>
+      <p>My solution to the brief: interfaces for a scheduler you can switch from Laravel to crunz, and a mutex of our own, with a working implementation on Laravel. This page explains how I read the brief, the design and its trade-offs, and runs a live demo on real locks.</p>
+      <div class="meta">Tomáš Rybenský · December 2026 · PHP 8.3+, Laravel 13, PostgreSQL</div>
       <a class="btn go" href="#brief">How I read the brief ↓</a>
       <a class="btn ghost" href="#try">Try it live</a>
       <a class="btn ghost" href="{{ $repoUrl }}">Source on GitHub</a>
     </div>
-    <div>
-      <!-- Laravel: A outlives its lease, B takes it, A's finish deletes B's lock, C joins -->
-      <div class="hero-tl">
-        <h6><span style="color:#fca5a5">Laravel scheduler</span><span style="color:#64748b">withoutOverlapping(5)</span></h6>
-        <div class="tl">
-          <div class="row"><span class="lbl">A</span><div class="track"><div class="bar" style="left:0;width:68%;background:var(--a)"></div><div class="lockline" style="left:0;width:40%;background:#93c5fd"></div></div></div>
-          <div class="row"><span class="lbl">B</span><div class="track"><div class="bar" style="left:44%;width:56%;background:var(--b)"></div><div class="lockline" style="left:44%;width:24%;background:#fcd34d"></div></div></div>
-          <div class="row"><span class="lbl">C</span><div class="track"><div class="bar" style="left:76%;width:24%;background:var(--c)"></div></div></div>
-        </div>
-        <div class="cap" style="color:#fca5a5">✗ A finishes late and deletes B's lock → C runs next to B</div>
-      </div>
-      <!-- Ours -->
-      <div class="hero-tl">
-        <h6><span style="color:#6ee7b7">Our runner</span><span style="color:#64748b">lockTtlSeconds: 300 + refresh</span></h6>
-        <div class="tl">
-          <div class="row"><span class="lbl">A</span><div class="track"><div class="bar" style="left:0;width:68%;background:var(--a)"></div><div class="lockline" style="left:0;width:68%;background:#6ee7b7"></div></div></div>
-          <div class="row"><span class="lbl">B</span><div class="track"><div class="bar" style="left:44%;width:3%;background:#475569"></div><span style="position:absolute;left:48%;top:0;font-size:10.5px;color:#94a3b8">skipped (A still holds it)</span></div></div>
-          <div class="row"><span class="lbl">C</span><div class="track"><div class="bar" style="left:76%;width:24%;background:var(--c)"></div><div class="lockline" style="left:76%;width:24%;background:#6ee7b7"></div></div></div>
-        </div>
-        <div class="cap" style="color:#6ee7b7">✓ A renews its lease while it runs → never two at once</div>
-      </div>
+    <div class="glance">
+      <h6>What's delivered</h6>
+      <ul>
+        <li><span class="ck">✓</span><div><b>Typed interfaces</b><small><code>Scheduler</code>, <code>Task</code>, <code>ScheduleOptions</code> · <code>Mutex</code>, <code>Lock</code>, crontab syntax</small></div></li>
+        <li><span class="ck">✓</span><div><b>Working Laravel implementation</b><small>Laravel decides <i>when</i>; our runner takes the locks and runs the task</small></div></li>
+        <li><span class="ck">✓</span><div><b>A path to crunz</b><small>only the "when" adapter changes; tasks, runner and locks stay</small></div></li>
+        <li><span class="ck">✓</span><div><b>Our own mutex</b><small>owner-checked release, lease renewal, on Laravel's atomic locks</small></div></li>
+        <li><span class="ck">✓</span><div><b>A lighter option</b><small>the same mutex bound into Laravel's own scheduler</small></div></li>
+        <li><span class="ck">✓</span><div><b>Tests and checks</b><small>Pest, PHPStan level 7, one lock contract on SQLite, PostgreSQL, MySQL and Redis</small></div></li>
+        <li><span class="ck note">?</span><div><b>Assumptions, trade-offs, questions</b><small>on this page and in the README, for the call</small></div></li>
+      </ul>
     </div>
   </div>
 </section>
