@@ -30,7 +30,6 @@
         <li><span class="ck">✓</span><div><b>Working Laravel implementation</b><small>Laravel decides <i>when</i>; <code>TaskRunner</code> takes the locks and runs the task; adapters in the <code>…/Laravel</code> folders</small></div></li>
         <li><span class="ck">✓</span><div><b>My own mutex contract</b><small>owner-checked release, lease renewal; also bound into Laravel's own scheduler</small></div></li>
         <li><span class="ck">✓</span><div><b>Tests and checks</b><small>Pest, PHPStan level 7; the lock contract on SQLite and PostgreSQL in CI, MySQL and Redis locally</small></div></li>
-        <li><span class="ck note">?</span><div><b>crunz: designed, not built</b><small>an adapter replaces only the "when" part (sketch in the README)</small></div></li>
       </ul>
     </div>
   </div>
@@ -462,14 +461,6 @@ $mutex->synchronized("import:customer:{$id}", 120, fn (Lock $lock) => $importer-
       <h3>My recommendation</h3>
       <p>Unless the move to crunz is decided: keep Laravel's scheduler, bind my Mutex into it (level 1), and use my runner (level 2) where tasks run in the background or need renewal. If the switch is real, the full Scheduler is ready.</p>
     </div>
-    <h3 class="subhead">Questions I'd ask you</h3>
-    <div class="bul">
-      <span>How many servers or containers run the scheduler?</span>
-      <span>Which cache store, and is Redis shared with the cache?</span>
-      <span>What did "unreliable" look like: duplicate runs, stuck tasks?</span>
-      <span>What's driving crunz, and how many schedule entries would a switch touch?</span>
-    </div>
-    <p style="margin-top:18px;font-size:14px;color:var(--ink2)"><b>Not built yet:</b> queued tasks (<code>QueuedTask</code> marker) · the crunz adapter · sub-minute tasks</p>
   </div>
 </section>
 
