@@ -54,7 +54,7 @@ test('the crashed task: Laravel stays blocked on its 24 h lease; ours recovers a
 test('the lab leaves no locks behind', function () {
     lockLab()->run('stolen', 'test3');
 
-    expect(DB::table('mutex_locks')->where('key', 'like', '%demo:test3:%')->count())->toBe(0);
+    expect(DB::table('cache_locks')->where('key', 'like', '%demo:test3:%')->count())->toBe(0);
 });
 
 test('the lab endpoint returns the trace and rejects unknown scenarios', function () {

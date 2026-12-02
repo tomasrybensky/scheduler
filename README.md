@@ -33,7 +33,7 @@ The idea in one sentence: **Laravel only decides *when* a task is due; our runne
 
 ```bash
 composer setup                 # install, .env, key, migrate, build assets
-php artisan migrate            # creates the mutex_locks table (included in setup)
+php artisan migrate            # creates Laravel's cache and cache_locks tables (included in setup)
 ```
 
 Add one crontab line on every host that should run the scheduler:
@@ -205,7 +205,7 @@ FREE ──A: acquire()──► HELD(owner=A, expires_at>now) ──A: release(
 
 Every acquire generates a new random 128-bit owner token and hands it to Laravel's lock as the owner. `CacheLockMutex` keeps the returned `Illuminate\Cache\Lock` inside a `CacheLock` handle, so refresh and release always go through the object that acquired the lock. Laravel does the atomic work:
 
-- **Database** (`locks` store, table `mutex_locks` in Laravel's lock schema: `key`, `owner`, `expiration` in whole seconds): acquiring is `insertOrIgnore()`; if the row exists, an `update()` scoped to "expired" takes over. Refresh is an `update()` scoped to key, owner and `expiration > now`; release deletes by key and owner. Expired rows are pruned by a lottery inside acquire (2 in 100). Tested on SQLite and MySQL; the builder also targets PostgreSQL.
+- **Database** (`locks` store: Laravel's own `cache_locks` table, keys prefixed `lock:`; columns `key`, `owner`, `expiration` in whole seconds): acquiring is `insertOrIgnore()`; if the row exists, an `update()` scoped to "expired" takes over. Refresh is an `update()` scoped to key, owner and `expiration > now`; release deletes by key and owner. Expired rows are pruned by a lottery inside acquire (2 in 100). Tested on SQLite, PostgreSQL and MySQL.
 - **Redis** (`locks_redis` store, the separate `locks` connection): `SET key owner EX ttl NX`, plus Laravel's Lua scripts for refresh and release that act only when the stored value is still the caller's owner token.
 
 Three quirks come with Laravel's locks, all accepted:
@@ -260,7 +260,7 @@ Laravel's defaults are reasonable for what they assume: one scheduler instance a
 
 - **Several hosts may run the scheduler.** Every host reaches the same durable lock store. A design that is correct on several hosts is also correct on one.
 - **Clocks are synced (NTP).** Lease expiry and slot keys depend on them.
-- **The lock store is one of the two dedicated stores** (`locks` or `locks_redis`), never the general cache store, so `cache:clear` on the default store doesn't touch them. `php artisan cache:clear locks` would (that store's data table is the lock table), so don't.
+- **The lock store is one of the two dedicated stores** (`locks` or `locks_redis`), never the general cache store, so `cache:clear` on the default store doesn't touch them. Neither does `cache:clear locks` (it empties that store's `cache` data table); `cache:clear locks --locks` empties `cache_locks`, including Laravel's own locks if the app's cache is the database, so only on purpose.
 - **Redis, if used, can't lose lock keys:**
   - `maxmemory-policy noeviction`, because lock keys have a TTL and would be candidates for `volatile-*` eviction;
   - its own database or instance, never shared with the cache (`cache:clear` runs `FLUSHDB`);

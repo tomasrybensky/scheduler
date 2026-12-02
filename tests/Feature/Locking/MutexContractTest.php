@@ -230,7 +230,7 @@ function redisLockStoreForTests(): RedisStore
 /**
  * Opt-in MySQL run of the contract: set LOCK_TEST_MYSQL_DATABASE (and optionally LOCK_TEST_MYSQL_HOST,
  * _PORT, _USER, _PASSWORD). Uses a TEMPORARY table, so nothing persists in that database. The schema
- * mirrors the create_mutex_locks_table migration (Laravel's lock schema) with MySQL's default Laravel collation.
+ * mirrors the create_cache_table migration (Laravel's lock schema) with MySQL's default Laravel collation.
  */
 function mysqlLockStoreForTests(): Store
 {
@@ -252,12 +252,12 @@ function mysqlLockStoreForTests(): Store
     ]]);
 
     $connection = DB::connection('lock_test_mysql');
-    $connection->statement('DROP TEMPORARY TABLE IF EXISTS mutex_locks');
-    $connection->statement('CREATE TEMPORARY TABLE mutex_locks (
+    $connection->statement('DROP TEMPORARY TABLE IF EXISTS cache_locks');
+    $connection->statement('CREATE TEMPORARY TABLE cache_locks (
         `key` VARCHAR(255) NOT NULL PRIMARY KEY,
         owner VARCHAR(255) NOT NULL,
         expiration BIGINT NOT NULL,
-        INDEX mutex_locks_expiration_index (expiration)
+        INDEX cache_locks_expiration_index (expiration)
     ) DEFAULT CHARSET utf8mb4 COLLATE utf8mb4_unicode_ci');
 
     config(['cache.stores.lock_test_mysql' => [
@@ -272,7 +272,7 @@ function mysqlLockStoreForTests(): Store
 /**
  * Opt-in PostgreSQL run of the contract: set LOCK_TEST_PGSQL_DATABASE (and optionally LOCK_TEST_PGSQL_HOST,
  * _PORT, _USER, _PASSWORD). Uses a TEMPORARY table, so nothing persists in that database. The schema
- * mirrors the create_mutex_locks_table migration (Laravel's lock schema).
+ * mirrors the create_cache_table migration (Laravel's lock schema).
  */
 function pgsqlLockStoreForTests(): Store
 {
@@ -295,13 +295,13 @@ function pgsqlLockStoreForTests(): Store
     ]]);
 
     $connection = DB::connection('lock_test_pgsql');
-    $connection->statement('DROP TABLE IF EXISTS pg_temp.mutex_locks');
-    $connection->statement('CREATE TEMPORARY TABLE mutex_locks (
+    $connection->statement('DROP TABLE IF EXISTS pg_temp.cache_locks');
+    $connection->statement('CREATE TEMPORARY TABLE cache_locks (
         key VARCHAR(255) NOT NULL PRIMARY KEY,
         owner VARCHAR(255) NOT NULL,
         expiration BIGINT NOT NULL
     )');
-    $connection->statement('CREATE INDEX ON mutex_locks (expiration)');
+    $connection->statement('CREATE INDEX ON cache_locks (expiration)');
 
     config(['cache.stores.lock_test_pgsql' => [
         ...config('cache.stores.locks'),

@@ -92,7 +92,7 @@ function lockLab(root) {
 
     function renderRow(side, row) {
         const box = root.querySelector(`[data-lab-row="${side}"]`);
-        const head = el('div', { class: 'hd' }, 'lock row in mutex_locks');
+        const head = el('div', { class: 'hd' }, 'lock row in cache_locks');
 
         if (!row) {
             box.replaceChildren(head, el('span', { class: 'gone' }, 'no row'), ' : nobody holds the lock');

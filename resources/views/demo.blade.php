@@ -127,7 +127,7 @@ php artisan cache:clear --locks    <span class="cm"># the locks: only on purpose
       <div class="arrow">⇄<small>Mutex</small></div>
       <div class="lane d">
         <h4>Shared lock store</h4>
-        <div class="chip"><b>{{ $lockStoreLabel }}</b><small>table mutex_locks</small></div>
+        <div class="chip"><b>{{ $lockStoreLabel }}</b><small>Laravel's cache_locks table</small></div>
         <div class="row-db" style="margin-top:6px"><div class="hd">key · owner · expiration</div>task:reports.daily · 9f3c… · 03:10<br>task:reports.daily:slot:0300 · 1ab2… · 04:00</div>
         <div class="chip" style="margin-top:10px">or Redis<small>anything else is refused at boot</small></div>
       </div>
@@ -327,11 +327,9 @@ if ($lock = $mutex->acquire('reports', 60)) {
       <div class="cmpcol">
         <h4><span class="tag o">Config</span> one dedicated store, shared by every host</h4>
 <pre><span class="cm"># .env</span>
-LOCK_STORE=locks          <span class="cm"># database: table mutex_locks</span>
+LOCK_STORE=locks          <span class="cm"># database: Laravel's cache_locks table</span>
 <span class="cm"># LOCK_STORE=locks_redis  # Redis: its own connection and DB</span>
-
-<span class="cm"># the locks store points both its table and lock_table at mutex_locks:</span>
-<span class="cm"># Laravel's own lock schema (key, owner, expiration), written by Laravel's DatabaseLock</span>
+<span class="cm"># no table of our own: rows are written by Laravel's DatabaseLock</span>
 
 <span class="cm"># anything else fails at boot, e.g. LOCK_STORE=file:</span>
 <span class="er">Unsupported lock store [file]: Lock store must use

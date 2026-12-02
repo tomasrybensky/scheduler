@@ -11,7 +11,7 @@ return [
     | and therefore the scheduler's overlap and one-server locks. It must be
     | durable and shared by every host that runs the scheduler, so only stores
     | using the "database" or "redis" driver are accepted: "locks" (database,
-    | table mutex_locks) or "locks_redis" (the dedicated Redis connection).
+    | table cache_locks) or "locks_redis" (the dedicated Redis connection).
     |
     */
 
