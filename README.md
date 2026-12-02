@@ -331,7 +331,12 @@ I built what the brief asks for, and kept the contracts small. The abstraction s
 - **The API is worse than needed.** It has to fit every engine, so it's less expressive than Laravel's fluent API. (Honestly, I like Laravel's better.)
 - **Upgrades still break you,** just in the adapter instead of the app. The coupling has moved, not disappeared.
 - **It costs the team.** Everyone knows `Schedule::command()->daily()`, nobody knows this API, and there's one more place to look when a task doesn't run.
-- **The switch rarely happens.** Rewriting one file of schedule definitions is a small job.
+- **It doesn't make the swap free.** To use what the new engine does better, the adapter (and often the `Scheduler` contract) changes anyway. Until then you only get what both engines can do.
+- **The swap is already cheap without it.** Scheduling is isolated by convention: definitions in `routes/console.php`, the work in `app/Console/Commands` and `app/Jobs`. Moving to crunz means rewriting that one file of definitions; the commands and jobs stay.
+- **Plain-class tasks don't need the abstraction.** Laravel schedules an invokable class directly (`Schedule::call(new SendDailyReport)`) or a job (`Schedule::job(new SendDailyReport)`), so testable task logic is available without our `Scheduler`.
+- **The switch rarely happens,** and the cost of the abstraction is paid every day until it does.
+
+To be clear about scope: this is a doubt about the *scheduler* abstraction, not about adapters in general. The scheduler is a small surface that already sits at the edge of the app, which makes it a weak case for an adapter.
 
 **The `Mutex`: when it's needed.** Laravel's scheduler lock is fine for most apps. When a frequent task must not overlap, or the store can't be trusted, bind it into Laravel's scheduler (level 1); when tasks run in the background or need renewal, use our runner (level 2). It's useful beyond the scheduler too. Task logic in plain classes is also worth it, because it's easier to test.
 
@@ -344,7 +349,7 @@ I built what the brief asks for, and kept the contracts small. The abstraction s
 1. **Infrastructure:** how many hosts or containers run the scheduler (one, several, Laravel Cloud, Kubernetes)? Do you have Redis, and is it persistent and separate from the cache?
 2. **Which Laravel version and cache store do you use?** On 10–12 with the `file` store, `cache:clear` deletes scheduler locks.
 3. **What does "unreliable" mean in your case?** Duplicate runs, stuck tasks, or something else? It decides which of the fixes above matters most.
-4. **Why crunz?** Is moving off Laravel the actual plan? It changes whether the abstraction is worth its cost.
+4. **Why crunz?** What's driving it, and how many schedule entries would a switch touch? Is moving off Laravel the actual plan? It decides whether the abstraction is worth its cost.
 5. **Do you already have a queue or job abstraction?** It would become the `Queue` port mentioned above.
 
 ---

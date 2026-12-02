@@ -92,12 +92,27 @@
     </div>
     <p class="fine">The brief asks for level 2, so it's built in full. Level 1 is the lighter answer to the mutex half, built so you can pick. The lock lab in section 7 runs all three side by side.</p>
 
+    <div class="callout" style="margin-top:22px">
+      <div class="ic">🤔</div>
+      <div>
+        <h4>On the Scheduler abstraction itself, I'm skeptical</h4>
+        <p>I built it because the brief asks for it, and I'd question it for the scheduler specifically (not adapters in general):</p>
+        <ul class="ticks-list" style="margin-top:4px">
+          <li><b>It's paid for now, for a swap that may never come:</b> more code to maintain, an API less expressive than Laravel's, one more layer to read and learn.</li>
+          <li><b>It doesn't make the swap free.</b> To use what the new engine does better, the adapter changes anyway, and until then you only get what both engines can do.</li>
+          <li><b>The swap is already cheap without it.</b> Scheduling is isolated by convention: definitions in <code>routes/console.php</code>, work in <code>app/Console/Commands</code> and <code>app/Jobs</code>. Moving to crunz rewrites one file.</li>
+          <li><b>Plain-class tasks don't need it.</b> Laravel schedules an invokable class with <code>Schedule::call(new SendDailyReport)</code>, or a job with <code>Schedule::job(...)</code>.</li>
+        </ul>
+        <p style="margin-top:8px">It does pay off when modules or plugins register their own tasks, when tasks are defined at runtime (per tenant, from the database), or when the switch is already decided. The Mutex is different: it fixes a real failure when you need it.</p>
+      </div>
+    </div>
+
     <h3 class="subhead">Questions I'd ask you</h3>
     <div class="bul">
       <span>How many servers or containers run the scheduler?</span>
       <span>Which cache store, and is Redis shared with the cache?</span>
       <span>What did "unreliable" look like: duplicate runs, stuck tasks?</span>
-      <span>Is the move to crunz (or off Laravel) a real plan?</span>
+      <span>What's driving crunz, and how many schedule entries would a switch touch?</span>
     </div>
   </div>
 </section>
@@ -598,7 +613,7 @@ the database or redis cache driver; [Illuminate\Cache\FileStore] given.</span></
     <h2>Would I ship this?</h2>
     <div class="scale">
       <div class="verdictcard y"><h3>Mutex: when it's needed</h3><ul><li>Laravel's lock is fine for most apps: don't replace it by reflex</li><li>a frequent task that must not overlap, or a store you can't trust: bind it (level 1)</li><li>background tasks or long runs that need renewal: our runner (level 2)</li><li>thin either way: Laravel's own atomic locks underneath, useful beyond the scheduler</li></ul></div>
-      <div class="verdictcard m"><h3>Scheduler: only if the engine change is real</h3><ul><li>loses Laravel extras unless re-exposed</li><li>new API for the team to learn</li><li>pays off with modules, tenants, runtime-defined tasks</li></ul></div>
+      <div class="verdictcard m"><h3>Scheduler: only if the engine change is real</h3><ul><li>loses Laravel extras unless re-exposed, and the adapter changes anyway on a real swap</li><li>new API for the team to learn and read</li><li>without it the swap is still small: schedule definitions live in one file, the work in Commands and Jobs</li><li>plain-class tasks work in Laravel too: <code>Schedule::call(new SendDailyReport)</code></li><li>pays off with modules, tenants, runtime-defined tasks, or a decided switch</li></ul></div>
     </div>
     <p style="margin-top:18px;font-size:14px;color:var(--ink2)"><b>Next:</b> queued tasks (<code>QueuedTask</code> marker) · crunz adapter · sub-minute tasks</p>
   </div>
