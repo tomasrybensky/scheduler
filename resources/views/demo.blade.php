@@ -71,7 +71,7 @@ php artisan cache:clear --locks    <span class="cm"># the locks: only on purpose
     <div class="callout positive" style="margin-top:14px">
       <div class="ic">📬</div>
       <div>
-        <h4>Most scheduled work just dispatches a queued job, and there Laravel already does better</h4>
+        <h4>Dispatching scheduled work to a queue is common, and there Laravel already does better</h4>
         <p>With <code>Schedule::job(…)</code> the scheduler's lock only guards the dispatch. Overlap is handled on the job by the <code>WithoutOverlapping</code> middleware, which takes the lock <b>in the worker</b> and releases it through the same lock object, checking the owner. So a late finish can't delete the next run's lock, unlike the scheduler's <code>withoutOverlapping()</code>.</p>
 <pre class="small">Schedule::job(new GenerateReport)->everyFiveMinutes();
 
