@@ -3,7 +3,6 @@
 namespace App\Locking\Laravel;
 
 use App\Locking\Mutex;
-use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\ServiceProvider;
 use InvalidArgumentException;
@@ -20,7 +19,7 @@ class LockingServiceProvider extends ServiceProvider
     {
         $this->app->bindIf(ClockInterface::class, CarbonClock::class, shared: true);
 
-        $this->app->singleton(Mutex::class, function (Application $app): Mutex {
+        $this->app->singleton(Mutex::class, function (): Mutex {
             $store = config('locking.store');
 
             if (! is_string($store) || $store === '') {
@@ -28,7 +27,7 @@ class LockingServiceProvider extends ServiceProvider
             }
 
             try {
-                return new CacheLockMutex(Cache::store($store)->getStore(), $app->make(ClockInterface::class));
+                return new CacheLockMutex(Cache::store($store)->getStore());
             } catch (InvalidArgumentException $e) {
                 throw new InvalidArgumentException("Unsupported lock store [{$store}]: {$e->getMessage()}", previous: $e);
             }

@@ -3,8 +3,12 @@
 use App\Locking\Laravel\CacheLockMutex;
 use App\Locking\Mutex;
 use Illuminate\Cache\RedisStore;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Redis;
+use Psr\Clock\ClockInterface;
+use Tests\Support\FakeClock;
 
 it('resolves the cache lock mutex on the locks store by default', function () {
     expect(config('locking.store'))->toBe('locks')
@@ -28,6 +32,17 @@ it('refuses to boot with an undefined lock store', function () {
     config(['locking.store' => 'missing']);
 
     expect(fn () => app(Mutex::class))->toThrow(InvalidArgumentException::class);
+});
+
+it('measures the refresh throttle on Carbon time even when another clock is bound', function () {
+    Carbon::setTestNow(Carbon::createFromTimestamp(1_800_000_000));
+    app()->instance(ClockInterface::class, new FakeClock);
+    $lock = app(Mutex::class)->acquire('reports', 10);
+    Carbon::setTestNow(Carbon::createFromTimestamp(1_800_000_002));
+
+    $lock->refresh();
+
+    expect(DB::table('mutex_locks')->where('key', 'lock:reports')->value('expiration'))->toBe(1_800_000_012);
 });
 
 it('takes redis locks from the dedicated locks connection', function () {

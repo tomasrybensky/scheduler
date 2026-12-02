@@ -142,6 +142,14 @@ it('keeps the lock when a refresh does not move the expiry', function (array $st
     expect($store['mutex']->acquire('reports', 60))->toBeNull();
 })->with('mutexes');
 
+it('keeps a short lock when it is refreshed again right away', function (array $store) {
+    $lock = $store['mutex']->acquire('reports', 1);
+
+    $lock->refresh(1);
+
+    expect($store['mutex']->acquire('reports', 1))->toBeNull();
+})->with('mutexes');
+
 it('releases the lock after synchronized even when the callback throws', function (array $store) {
     $run = fn () => $store['mutex']->synchronized('reports', 60, function (): never {
         throw new RuntimeException('boom');

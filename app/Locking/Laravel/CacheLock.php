@@ -14,7 +14,13 @@ use Psr\Clock\ClockInterface;
  *
  * Laravel's database lock stores whole seconds and treats "no row changed" as a failed refresh,
  * so on MySQL a second refresh within the same second would look like a lost lock. Refreshes
- * closer than {@see self::REFRESH_THROTTLE_MICROSECONDS} to the previous one are therefore no-ops.
+ * closer than {@see self::REFRESH_THROTTLE_MICROSECONDS} to the previous one are therefore no-ops,
+ * except within that distance of the lease end, where skipping could hide a lock that was lost.
+ * There a real refresh runs, and a failed one is confirmed with an ownership check before
+ * {@see LockLost} is thrown.
+ *
+ * The clock must be the one Laravel's locks read (Carbon), otherwise the throttle measures
+ * something other than the time the store uses.
  */
 final class CacheLock implements Lock
 {
@@ -65,7 +71,8 @@ final class CacheLock implements Lock
     }
 
     /**
-     * A refresh within one second of the previous successful refresh (or of the acquire) does nothing.
+     * A refresh within one second of the previous successful refresh (or of the acquire) does nothing,
+     * unless the lease ends within that second.
      *
      * @throws InvalidArgumentException when the TTL is below one second
      */
@@ -80,13 +87,16 @@ final class CacheLock implements Lock
         $now = $this->clock->now();
         $sinceLastRefresh = self::microseconds($now) - self::microseconds($this->lastRefreshedAt);
 
-        if ($sinceLastRefresh >= 0 && $sinceLastRefresh < self::REFRESH_THROTTLE_MICROSECONDS) {
+        $untilExpiry = self::microseconds($this->expiresAt) - self::microseconds($now);
+
+        if ($sinceLastRefresh >= 0 && $sinceLastRefresh < self::REFRESH_THROTTLE_MICROSECONDS
+            && $untilExpiry > self::REFRESH_THROTTLE_MICROSECONDS) {
             return;
         }
 
         $expiresAt = self::leaseEnd($now, $ttlSeconds);
 
-        if (! $this->lock->refresh($ttlSeconds)) {
+        if (! $this->lock->refresh($ttlSeconds) && ! $this->lock->isOwnedByCurrentProcess()) {
             throw LockLost::forName($this->name);
         }
 

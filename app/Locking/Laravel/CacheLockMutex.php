@@ -10,7 +10,6 @@ use Illuminate\Cache\RedisStore;
 use Illuminate\Contracts\Cache\Store;
 use InvalidArgumentException;
 use LogicException;
-use Psr\Clock\ClockInterface;
 
 /**
  * Mutex adapter over Laravel's atomic cache locks (owner token, owner-checked release, refresh).
@@ -24,9 +23,12 @@ final class CacheLockMutex extends AbstractMutex
     private readonly DatabaseStore|RedisStore $store;
 
     /**
+     * The clock is deliberately Carbon's, not the container's ClockInterface: Laravel's locks read
+     * Carbon, and the refresh throttle in {@see CacheLock} is only safe on the same time source.
+     *
      * @throws InvalidArgumentException when the store is not backed by the database or redis driver
      */
-    public function __construct(Store $store, private readonly ClockInterface $clock)
+    public function __construct(Store $store, private readonly CarbonClock $clock = new CarbonClock)
     {
         if (! $store instanceof DatabaseStore && ! $store instanceof RedisStore) {
             throw new InvalidArgumentException('Lock store must use the database or redis cache driver; ['.$store::class.'] given.');

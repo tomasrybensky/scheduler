@@ -1,5 +1,6 @@
 <?php
 
+use App\Locking\Exceptions\LockLost;
 use App\Locking\Laravel\CacheLockMutex;
 use App\Locking\Laravel\CarbonClock;
 use Illuminate\Support\Carbon;
@@ -67,6 +68,15 @@ it('measures the throttle from the last real refresh', function () {
     $lock->refresh(60);
 
     expect(storedExpiration('reports'))->toBe(1_800_000_012);
+});
+
+it('throws LockLost when the lock was taken over inside the throttle window', function () {
+    Carbon::setTestNow(Carbon::createFromTimestamp(1_800_000_000.9));
+    $lock = $this->mutex->acquire('reports', 1);
+    Carbon::setTestNow(Carbon::createFromTimestamp(1_800_000_001.2));
+    $this->mutex->acquire('reports', 60);
+
+    expect(fn () => $lock->refresh())->toThrow(LockLost::class);
 });
 
 it('rejects a refresh TTL below one second', function () {
