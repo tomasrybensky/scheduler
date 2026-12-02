@@ -260,7 +260,7 @@ Laravel's defaults are reasonable for what they assume: one scheduler instance a
 
 - **Several hosts may run the scheduler.** Every host reaches the same durable lock store. A design that is correct on several hosts is also correct on one.
 - **Clocks are synced (NTP).** Lease expiry and slot keys depend on them.
-- **The lock store is one of the two dedicated stores** (`locks` or `locks_redis`), never the general cache store, so `cache:clear` on the default store doesn't touch the locks. `php artisan cache:clear locks` would, so don't.
+- **The lock store is one of the two dedicated stores** (`locks` or `locks_redis`), never the general cache store, so `cache:clear` on the default store doesn't touch them. `php artisan cache:clear locks` would (that store's data table is the lock table), so don't.
 - **Redis, if used, can't lose lock keys:**
   - `maxmemory-policy noeviction`, because lock keys have a TTL and would be candidates for `volatile-*` eviction;
   - its own database or instance, never shared with the cache (`cache:clear` runs `FLUSHDB`);

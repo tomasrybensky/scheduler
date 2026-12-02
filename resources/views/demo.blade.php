@@ -58,13 +58,13 @@
       <div><b>For most apps, Laravel's scheduler just works.</b> One server, or several with a shared cache; tasks that finish well before their next run. <code>onOneServer()</code> works too: every server computes the same minute key and the first one wins.</div>
     </div>
 
-    <div class="callout" style="margin-top:14px">
+    <div class="callout positive" style="margin-top:14px">
       <div class="ic">🧹</div>
       <div>
-        <h4>One catch even there: <code>cache:clear</code> clears the scheduler's locks</h4>
-        <p>Laravel's scheduler keeps its locks in the <b>default</b> cache store, and <code>php artisan cache:clear</code> flushes exactly that store. On Redis (and on the file store in Laravel 8–12) a routine cache clear in a deploy script wipes the locks, so a task that is still running can start again. Our locks live in their own store (<code>locks</code> → table <code>mutex_locks</code>, or a separate Redis database), so clearing the app cache never touches them.</p>
-<pre class="small">php artisan cache:clear           <span class="cm"># Laravel: scheduler locks gone · ours: locks stay</span>
-php artisan cache:clear locks     <span class="cm"># our lock store: only on purpose</span></pre>
+        <h4>Locks survive <code>cache:clear</code>, in Laravel too</h4>
+        <p>A fresh Laravel app keeps locks apart from cached data: the <code>cache_locks</code> table, a separate Redis database for locks, a separate <code>lock_path</code> for the file store. <code>php artisan cache:clear</code> flushes only the data, so a deploy that clears the cache doesn't release running tasks. Only older or shared setups lose them (memcached, cache and locks in one Redis database, the file store's old config from Laravel 8–12).</p>
+<pre class="small">php artisan cache:clear            <span class="cm"># cached data only: locks stay</span>
+php artisan cache:clear --locks    <span class="cm"># the locks: only on purpose</span></pre>
       </div>
     </div>
 
@@ -281,7 +281,7 @@ php artisan scheduler:run-task reports.daily --scheduled   <span class="cm"># wh
     <div class="tbl4">
       <div class="flip"><div class="top"><b>Laravel</b>releases by key</div><div class="why">makes sense: releaser isn't the owner</div><div class="bot"><b>Ours</b>releases through the owner's handle</div></div>
       <div class="flip"><div class="top"><b>Laravel</b>24 h default TTL</div><div class="why">makes sense: crash can't unlock</div><div class="bot"><b>Ours</b>TTL sized to task, renewed while running</div></div>
-      <div class="flip"><div class="top"><b>Laravel</b>any cache store</div><div class="why">makes sense: zero config</div><div class="bot"><b>Ours</b>a dedicated database or Redis store: boot fails otherwise, <code>cache:clear</code> can't touch it</div></div>
+      <div class="flip"><div class="top"><b>Laravel</b>any cache store</div><div class="why">makes sense: zero config</div><div class="bot"><b>Ours</b>a dedicated database or Redis store; boot fails otherwise</div></div>
       <div class="flip"><div class="top"><b>Laravel</b>overlap &amp; one-server off</div><div class="why">makes sense: one server</div><div class="bot"><b>Ours</b>both on by default</div></div>
     </div>
     <h3 class="subhead">How you use it</h3>
@@ -330,7 +330,8 @@ if ($lock = $mutex->acquire('reports', 60)) {
 LOCK_STORE=locks          <span class="cm"># database: table mutex_locks</span>
 <span class="cm"># LOCK_STORE=locks_redis  # Redis: its own connection and DB</span>
 
-php artisan cache:clear          <span class="cm"># the app cache only: locks stay</span>
+<span class="cm"># the locks store points both its table and lock_table at mutex_locks:</span>
+<span class="cm"># Laravel's own lock schema (key, owner, expiration), written by Laravel's DatabaseLock</span>
 
 <span class="cm"># anything else fails at boot, e.g. LOCK_STORE=file:</span>
 <span class="er">Unsupported lock store [file]: Lock store must use

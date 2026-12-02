@@ -250,3 +250,4 @@ pre.small{font-size:11.5px;padding:10px 12px;margin-top:10px}
 @media (max-width: 860px){ .filemap{grid-template-columns:1fr} }
 .g2 > *, .g3 > *, .filemap > *{min-width:0}
 .callout > div{min-width:0}
+.callout.positive{background:var(--ours-bg);border-color:#a7f3d0}
