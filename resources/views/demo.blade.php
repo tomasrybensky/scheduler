@@ -101,7 +101,7 @@
           <li><b>It's paid for now, for a swap that may never come:</b> more code to maintain, an API less expressive than Laravel's, one more layer to read and learn.</li>
           <li><b>The swap is free only within what both engines share.</b> Then it really is just a new adapter and a binding. But the contract can only offer what both engines can do, and the moment you want something one does better, the adapter (and often the contract) has to change.</li>
           <li><b>The swap is already cheap without it.</b> Scheduling is isolated by convention: definitions in <code>routes/console.php</code>, work in <code>app/Console/Commands</code> and <code>app/Jobs</code>. Moving to crunz rewrites one file.</li>
-          <li><b>Plain-class tasks don't need it.</b> Laravel schedules an invokable class with <code>Schedule::call(new SendDailyReport)</code>, or a job with <code>Schedule::job(...)</code>.</li>
+          <li><b>Plain, testable task classes don't need it.</b> An Artisan command is already a class with injected dependencies, run in its own process like our tasks. A job (<code>Schedule::job(SendDailyReport::class)</code>) or an invokable class (<code>Schedule::call(SendDailyReport::class)</code>) is resolved from the container when due. What our runner adds is the locking, not the plain class.</li>
         </ul>
         <p style="margin-top:8px">It does pay off when modules or plugins register their own tasks, when tasks are defined at runtime (per tenant, from the database), or when the switch is already decided. The Mutex is different: it fixes a real failure when you need it.</p>
       </div>
@@ -613,7 +613,7 @@ the database or redis cache driver; [Illuminate\Cache\FileStore] given.</span></
     <h2>Would I ship this?</h2>
     <div class="scale">
       <div class="verdictcard y"><h3>Mutex: when it's needed</h3><ul><li>Laravel's lock is fine for most apps: don't replace it by reflex</li><li>a frequent task that must not overlap, or a store you can't trust: bind it (level 1)</li><li>background tasks or long runs that need renewal: our runner (level 2)</li><li>thin either way: Laravel's own atomic locks underneath, useful beyond the scheduler</li></ul></div>
-      <div class="verdictcard m"><h3>Scheduler: only if the engine change is real</h3><ul><li>loses Laravel extras unless re-exposed, and the adapter changes anyway on a real swap</li><li>new API for the team to learn and read</li><li>without it the swap is still small: schedule definitions live in one file, the work in Commands and Jobs</li><li>plain-class tasks work in Laravel too: <code>Schedule::call(new SendDailyReport)</code></li><li>pays off with modules, tenants, runtime-defined tasks, or a decided switch</li></ul></div>
+      <div class="verdictcard m"><h3>Scheduler: only if the engine change is real</h3><ul><li>loses Laravel extras unless re-exposed, and the adapter changes anyway on a real swap</li><li>new API for the team to learn and read</li><li>without it the swap is still small: schedule definitions live in one file, the work in Commands and Jobs</li><li>plain, testable task classes work in Laravel too: commands, <code>Schedule::job(SendDailyReport::class)</code></li><li>pays off with modules, tenants, runtime-defined tasks, or a decided switch</li></ul></div>
     </div>
     <p style="margin-top:18px;font-size:14px;color:var(--ink2)"><b>Next:</b> queued tasks (<code>QueuedTask</code> marker) · crunz adapter · sub-minute tasks</p>
   </div>
