@@ -167,6 +167,80 @@ $scheduler->schedule('reports.daily', '0 3 * * *',
       <span><b>✓</b> every outcome logged</span>
       <span style="border-color:#fde68a;background:#fffbeb">⚠ no queued tasks yet</span>
     </div>
+    <h3 class="subhead">How you use it</h3>
+    <div class="codetabs" data-tabs>
+      <div class="tabbar">
+        <button class="on" data-tab="register">Register</button>
+        <button data-tab="task">Write a task</button>
+        <button data-tab="long">Long task</button>
+        <button data-tab="command">Command target</button>
+        <button data-tab="run">Run &amp; inspect</button>
+      </div>
+      <div class="tabpane" data-pane="register">
+        <p class="panehint"><code>routes/console.php</code>: one call per task. The id is stable and appears in lock names and logs; the cron is validated right here.</p>
+<pre><span class="cm">// routes/console.php</span>
+$scheduler = app(Scheduler::class);
+
+$scheduler->schedule(
+    id: 'reports.daily',
+    cron: '0 3 * * *',
+    target: new TaskTarget(SendDailyReport::class),
+    options: new ScheduleOptions(
+        lockTtlSeconds: 600,                          <span class="cm">// size to the longest run</span>
+        timezone: new DateTimeZone('Europe/Prague'),
+    ),
+);
+
+<span class="cm">// defaults: preventOverlap: true, onOneServer: true, lockTtlSeconds: 3600</span></pre>
+      </div>
+      <div class="tabpane" data-pane="task" hidden>
+        <p class="panehint"><code>App\Scheduling\Task</code>: one method. The class is resolved from the container only when it's due, so constructor injection just works.</p>
+<pre>use App\Scheduling\Task;
+use App\Scheduling\TaskContext;
+
+final class SendDailyReport implements Task
+{
+    public function __construct(private ReportMailer $mailer) {}
+
+    public function run(TaskContext $context): void
+    {
+        $this->mailer->sendDaily();      <span class="cm">// throw to fail: logged as Failed, exit code 1</span>
+    }
+}
+
+<span class="cm">// unit test: no scheduler, no Laravel</span>
+(new SendDailyReport($fakeMailer))->run(TaskContext::withoutLock('reports.daily'));</pre>
+      </div>
+      <div class="tabpane" data-pane="long" hidden>
+        <p class="panehint">Keep the TTL short and renew it while working. If the lease was lost (the process stalled past it and another run took over), <code>refreshLock()</code> throws <code>LockLost</code>: stop.</p>
+<pre>public function run(TaskContext $context): void
+{
+    foreach ($this->feed->batches() as $batch) {
+        $this->import($batch);
+        $context->refreshLock();         <span class="cm">// extends the run lock by lockTtlSeconds</span>
+    }                                    <span class="cm">// throws LockLost if someone else holds it now</span>
+}</pre>
+      </div>
+      <div class="tabpane" data-pane="command" hidden>
+        <p class="panehint">Existing Artisan commands or binaries, as an argv list: no shell, so no quoting or injection issues. Output is forwarded; a non-zero exit is a failure.</p>
+<pre>$scheduler->schedule(
+    id: 'backup.nightly',
+    cron: '30 2 * * *',
+    target: new CommandTarget([PHP_BINARY, 'artisan', 'backup:run']),
+);</pre>
+      </div>
+      <div class="tabpane" data-pane="run" hidden>
+        <p class="panehint">Laravel still drives the clock: one crontab line per host. Every task runs as its own process through our runner.</p>
+<pre><span class="cm"># crontab, on every host</span>
+* * * * * cd /app &amp;&amp; php artisan schedule:run
+
+php artisan schedule:list                          <span class="cm"># what is registered, next due</span>
+php artisan scheduler:run-task reports.daily        <span class="cm"># run now by hand: run lock applies</span>
+php artisan scheduler:run-task reports.daily --scheduled   <span class="cm"># what cron runs: + slot lock</span>
+
+<span class="cm"># log lines: Succeeded · Failed: … · Skipped: the previous run is still in progress</span></pre>
+      </div>
+    </div>
   </div>
 </section>
 
@@ -197,8 +271,114 @@ $scheduler->schedule('reports.daily', '0 3 * * *',
     <div class="tbl4">
       <div class="flip"><div class="top"><b>Laravel</b>releases by key</div><div class="why">makes sense: releaser isn't the owner</div><div class="bot"><b>Ours</b>releases through the owner's handle</div></div>
       <div class="flip"><div class="top"><b>Laravel</b>24 h default TTL</div><div class="why">makes sense: crash can't unlock</div><div class="bot"><b>Ours</b>TTL sized to task, renewed while running</div></div>
-      <div class="flip"><div class="top"><b>Laravel</b>any cache store</div><div class="why">makes sense: zero config</div><div class="bot"><b>Ours</b>database or Redis only, else boot fails</div></div>
+      <div class="flip"><div class="top"><b>Laravel</b>any cache store</div><div class="why">makes sense: zero config</div><div class="bot"><b>Ours</b>a dedicated database or Redis store: boot fails otherwise, <code>cache:clear</code> can't touch it</div></div>
       <div class="flip"><div class="top"><b>Laravel</b>overlap &amp; one-server off</div><div class="why">makes sense: one server</div><div class="bot"><b>Ours</b>both on by default</div></div>
+    </div>
+    <h3 class="subhead">How you use it</h3>
+    <div class="g2">
+      <div class="cmpcol">
+        <h4><span class="tag o">Contract</span> <code>App\Locking\Mutex</code> + <code>Lock</code></h4>
+<pre>interface Mutex
+{
+    <span class="cm">// null = someone else holds it (not an error)</span>
+    public function acquire(string $name, int $ttlSeconds): ?Lock;
+
+    <span class="cm">// acquire, run, always release; throws LockNotAcquired</span>
+    public function synchronized(string $name, int $ttlSeconds, callable $callback): mixed;
+}
+
+interface Lock                                <span class="cm">// + name(), expiresAt()</span>
+{
+    public function owner(): string;          <span class="cm">// random token per acquire</span>
+    public function refresh(?int $ttlSeconds = null): void;   <span class="cm">// LockLost</span>
+    public function release(): bool;          <span class="cm">// never removes another owner's lock</span>
+}</pre>
+      </div>
+      <div class="cmpcol">
+        <h4><span class="tag o">Anywhere</span> not only in the scheduler</h4>
+<pre><span class="cm">// the short way</span>
+$mutex->synchronized("import:customer:{$id}", 120,
+    fn (Lock $lock) => $importer->run($id));
+
+<span class="cm">// by hand</span>
+if ($lock = $mutex->acquire('reports', 60)) {
+    try {
+        foreach ($chunks as $chunk) {
+            $this->process($chunk);
+            $lock->refresh();
+        }
+    } finally {
+        $lock->release();
+    }
+}</pre>
+      </div>
+    </div>
+    <div class="g2">
+      <div class="cmpcol">
+        <h4><span class="tag o">Config</span> one dedicated store, shared by every host</h4>
+<pre><span class="cm"># .env</span>
+LOCK_STORE=locks          <span class="cm"># database: table mutex_locks</span>
+<span class="cm"># LOCK_STORE=locks_redis  # Redis: its own connection and DB</span>
+
+<span class="cm"># anything else fails at boot, e.g. LOCK_STORE=file:</span>
+<span class="er">Unsupported lock store [file]: Lock store must use
+the database or redis cache driver; [Illuminate\Cache\FileStore] given.</span></pre>
+      </div>
+      <div class="callout">
+        <div class="ic">🧹</div>
+        <div>
+          <h4>Locks survive <code>cache:clear</code></h4>
+          <p><code>php artisan cache:clear</code> flushes the <b>default</b> cache store. Laravel's scheduler keeps its locks there, so on Redis (and on the file store in Laravel 8–12) a routine cache clear wipes them, and a running task can start again.</p>
+          <p>Our locks live in their own store (<code>locks</code> → table <code>mutex_locks</code>, or a separate Redis database), so clearing the app cache never touches them.</p>
+<pre class="small">php artisan cache:clear           <span class="cm"># app cache only: locks stay</span>
+php artisan cache:clear locks     <span class="cm"># the lock store: only on purpose</span></pre>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ IN THE CODE ============ -->
+<section>
+  <div class="wrap">
+    <div class="eyebrow">5 · In the code</div>
+    <h2>Small core, thin adapters</h2>
+    <p class="lead">The core has no Laravel imports (an architecture test enforces it). Laravel appears only in the adapters, so a crunz adapter replaces one folder.</p>
+    <div class="filemap">
+      <div class="fm core">
+        <h4>Core · framework-free <span>app/Scheduling · app/Locking</span></h4>
+        <ul>
+          <li><code>Scheduler</code><small>schedule(id, cron, Target, options): the only scheduling call</small></li>
+          <li><code>Task</code> · <code>TaskContext</code><small>your work · lease renewal for long tasks</small></li>
+          <li><code>TaskTarget</code> · <code>CommandTarget</code><small>a Task class, or an argv command</small></li>
+          <li><code>ScheduleOptions</code><small>preventOverlap, onOneServer, lockTtlSeconds, timezone</small></li>
+          <li><code>TaskRunner</code><small>slot lock → run lock → run → release → Succeeded / Failed / Skipped</small></li>
+          <li><code>Mutex</code> · <code>Lock</code><small>owner-checked lock with a lease; one contract test suite for every store</small></li>
+        </ul>
+      </div>
+      <div class="fm lara">
+        <h4>Laravel adapters <span>…/Laravel</span></h4>
+        <ul>
+          <li><code>LaravelScheduler</code><small>registers each task as <code>scheduler:run-task {id} --scheduled</code>, in the background</small></li>
+          <li><code>RunTaskCommand</code><small>the process that runs one task through <code>TaskRunner</code></small></li>
+          <li><code>CacheLockMutex</code> · <code>CacheLock</code><small>Laravel's atomic cache locks, owner kept in the handle</small></li>
+          <li><code>LockingServiceProvider</code><small>LOCK_STORE → Mutex; refuses non-durable stores</small></li>
+        </ul>
+      </div>
+      <div class="fm demo">
+        <h4>This demo <span>app/Demo</span></h4>
+        <ul>
+          <li><code>LockLab</code> · <code>Race</code><small>the live widgets above and below, on real locks</small></li>
+          <li><code>PrefixedMutex</code><small>a lock namespace per click, so visitors never collide</small></li>
+          <li><code>Heartbeat</code><small>the real scheduled task, every 15 min</small></li>
+        </ul>
+      </div>
+    </div>
+    <div class="bul">
+      <span><b>✓</b> Pint + PHPStan level 7</span>
+      <span><b>✓</b> one Mutex contract suite: in-memory, SQLite, Postgres, MySQL, Redis</span>
+      <span><b>✓</b> Postgres in CI</span>
+      <span><b>✓</b> architecture test: core without <code>Illuminate</code></span>
     </div>
   </div>
 </section>
@@ -206,7 +386,7 @@ $scheduler->schedule('reports.daily', '0 3 * * *',
 <!-- ============ LOCK LAB ============ -->
 <section id="try">
   <div class="wrap" data-lab data-url="{{ route('demo.lab', ['scenario' => '__s__']) }}">
-    <div class="eyebrow">5 · Try it</div>
+    <div class="eyebrow">6 · Try it</div>
     <h2>Lock lab <span class="pill live" style="vertical-align:middle">real {{ $lockStoreLabel }}</span></h2>
     <p class="lead">The same steps run against Laravel's scheduler mutex (<code>CacheEventMutex</code>, the class behind <code>withoutOverlapping()</code>) and against ours, on the same lock table. Every outcome is the return value of a real lock call; every row is read back from the table.</p>
 
@@ -244,7 +424,7 @@ $scheduler->schedule('reports.daily', '0 3 * * *',
 <!-- ============ RACE ============ -->
 <section style="background:#fff">
   <div class="wrap" data-race data-url="{{ route('demo.race') }}">
-    <div class="eyebrow">6 · Try it</div>
+    <div class="eyebrow">7 · Try it</div>
     <h2>Two servers, one minute <span class="pill live" style="vertical-align:middle">live</span></h2>
     <p class="lead">Laravel's <code>onOneServer()</code> handles this too, <b>if every server shares the cache</b>. The difference shows when they don't. Press the button: real processes, <b>host A</b> and <b>host B</b>, fire the same minute.</p>
 
@@ -297,7 +477,7 @@ $scheduler->schedule('reports.daily', '0 3 * * *',
 <!-- ============ RUN TWICE ============ -->
 <section>
   <div class="wrap" data-slow data-start-url="{{ route('demo.slow.start') }}" data-show-url="{{ route('demo.slow.show', ['runId' => '__id__']) }}" data-lease="3" data-seconds="{{ $slowSeconds }}">
-    <div class="eyebrow">7 · Try it</div>
+    <div class="eyebrow">8 · Try it</div>
     <h2>Run it twice <span class="pill live" style="vertical-align:middle">live</span></h2>
     <p class="lead">A {{ $slowSeconds }}-second task on a 3-second lease, which it renews every second with <code>$context-&gt;refreshLock()</code>. Start it, then start it again while it runs.</p>
     <div class="rt">
@@ -311,7 +491,7 @@ $scheduler->schedule('reports.daily', '0 3 * * *',
 <!-- ============ TRADE-OFFS ============ -->
 <section style="background:#fff">
   <div class="wrap">
-    <div class="eyebrow">8 · Honest trade-offs</div>
+    <div class="eyebrow">9 · Honest trade-offs</div>
     <h2>Would I ship this?</h2>
     <div class="scale">
       <div class="verdictcard y"><h3>Mutex: yes</h3><ul><li>fixes a real production failure</li><li>useful beyond the scheduler</li><li>thin: Laravel's own atomic locks underneath</li></ul></div>

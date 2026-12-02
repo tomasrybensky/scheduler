@@ -375,6 +375,20 @@ function runTwice(root) {
     });
 }
 
+/* -------------------------------------------------------------- Code tabs */
+
+function codeTabs(root) {
+    root.querySelectorAll('[data-tab]').forEach((button) => {
+        button.addEventListener('click', () => {
+            root.querySelectorAll('[data-tab]').forEach((other) => other.classList.toggle('on', other === button));
+            root.querySelectorAll('[data-pane]').forEach((pane) => {
+                pane.hidden = pane.dataset.pane !== button.dataset.tab;
+            });
+        });
+    });
+}
+
+document.querySelectorAll('[data-tabs]').forEach(codeTabs);
 document.querySelectorAll('[data-lab]').forEach(lockLab);
 document.querySelectorAll('[data-race]').forEach(race);
 document.querySelectorAll('[data-slow]').forEach(runTwice);
