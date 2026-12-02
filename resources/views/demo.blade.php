@@ -68,6 +68,24 @@ php artisan cache:clear --locks    <span class="cm"># the locks: only on purpose
       </div>
     </div>
 
+    <div class="callout positive" style="margin-top:14px">
+      <div class="ic">📬</div>
+      <div>
+        <h4>Most scheduled work just dispatches a queued job, and there Laravel already does better</h4>
+        <p>With <code>Schedule::job(…)</code> the scheduler's lock only guards the dispatch. Overlap is handled on the job by the <code>WithoutOverlapping</code> middleware, which takes the lock <b>in the worker</b> and releases it through the same lock object, checking the owner. So a late finish can't delete the next run's lock, unlike the scheduler's <code>withoutOverlapping()</code>.</p>
+<pre class="small">Schedule::job(new GenerateReport)->everyFiveMinutes();
+
+class GenerateReport implements ShouldQueue, ShouldBeUniqueUntilProcessing
+{
+    public function middleware(): array
+    {
+        return [(new WithoutOverlapping)->expireAfter(600)];   <span class="cm">// owner-checked release</span>
+    }
+}</pre>
+        <p style="margin-top:10px"><b>What's still missing:</b> the lock can't be renewed. The default <code>expireAfter</code> is 0 (no expiry on Redis, 24 h on the database), so a killed worker blocks the job. A short one lets a slow job overlap, though only once. <code>ShouldBeUnique</code> still releases with <code>forceRelease()</code> by key, from the worker. The queue's own <code>retry_after</code> hands a job that runs too long to a second worker. That's where our renewable <code>Mutex</code> inside <code>handle()</code> fits.</p>
+      </div>
+    </div>
+
     <div class="dilemma">
       <div class="short">
         <span class="tag l">TTL too short</span>
