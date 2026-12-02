@@ -325,27 +325,10 @@ php artisan scheduler:run-task reports.daily --scheduled   <span class="cm"># wh
     </div>
 
     <h3 class="subhead">Level 1 (binding): swap it without my Scheduler</h3>
-    <p class="lead" style="font-size:15px">Laravel's scheduler takes its two mutexes from the container if they're bound (<code>Schedule.php:152-158</code>, laravel/framework v13.44.1). It's on by default here (<code>LOCK_BIND_LARAVEL_SCHEDULER</code>).</p>
+    <p class="lead" style="font-size:15px">Laravel's scheduler takes its two mutexes from the container if they're bound (<code>Schedule.php:152-158</code>, laravel/framework v13.44.1). <code>LockingServiceProvider</code> binds <code>OwnedEventMutex</code> (<code>withoutOverlapping()</code>) and <code>LockStoreSchedulingMutex</code> (<code>onOneServer()</code>), on by default (<code>LOCK_BIND_LARAVEL_SCHEDULER</code>). Your schedule stays plain Laravel.</p>
     <div class="g2">
-      <div class="cmpcol">
-<pre><span class="cm">// LockingServiceProvider (in this repo)</span>
-<span class="cm">// withoutOverlapping()</span>
-$this->app->singleton(EventMutex::class, fn ($app) =>
-    new OwnedEventMutex($app->make(Mutex::class), $lockStore));
-<span class="cm">// onOneServer()</span>
-$this->app->singleton(SchedulingMutex::class, fn ($app) =>
-    new LockStoreSchedulingMutex($app->make(Mutex::class)));
-
-<span class="cm">// your schedule stays plain Laravel</span>
-Schedule::command('reports:daily')
-    ->everyFiveMinutes()
-    ->withoutOverlapping(10)
-    ->onOneServer();</pre>
-      </div>
-      <div class="cmpcol">
-        <div class="mini" style="margin-bottom:12px"><span class="ic">✅</span><div><h4>What binding fixes</h4><p>The <b>store</b>: dedicated, and other drivers fail at boot. <b><code>onOneServer()</code></b>: fully, it only claims a minute. <b>Foreground tasks</b>: <code>create()</code> keeps the lock handle and <code>forget()</code> releases through it, in the same <code>schedule:run</code> process, so a late finish can't delete the next run's lock.</p></div></div>
+        <div class="mini"><span class="ic">✅</span><div><h4>What binding fixes</h4><p>The <b>store</b>: dedicated, and other drivers fail at boot. <b><code>onOneServer()</code></b>: fully, it only claims a minute. <b>Foreground tasks</b>: <code>create()</code> keeps the lock handle and <code>forget()</code> releases through it, in the same <code>schedule:run</code> process, so a late finish can't delete the next run's lock.</p></div></div>
         <div class="mini"><span class="ic">⚠️</span><div><h4>What it can't fix</h4><p><b>Background tasks</b>: <code>runInBackground()</code> releases from a separate <code>schedule:finish</code> process that gets only the lock's name, so it's by key again. <b>Renewal</b>: <code>EventMutex</code> can't extend a lease, so it stays whole minutes.</p></div></div>
-      </div>
     </div>
     <h3 class="subhead">How you use it</h3>
     <div class="cmpcol">
