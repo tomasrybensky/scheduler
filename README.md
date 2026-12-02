@@ -19,7 +19,7 @@ The brief asks for level 2, so it's built in full; level 1 is the lighter answer
 
 The idea in one sentence: **Laravel only decides *when* a task is due; my runner decides *how* it runs**. It takes the locks, runs the task and releases the locks. That makes the locking correct, and it means switching to crunz changes only the "when" part, for features both engines support (the crunz adapter is designed, not built).
 
-**Live demo:** LIVE_DEMO_URL. A visual walk-through, plus three things to try on real locks: Laravel's scheduler mutex vs mine step by step, two "servers" racing for one minute, and a task you start twice. See [Live demo](#live-demo).
+**Solution page:** LIVE_URL. A visual walk-through of the brief, the design, the trade-offs, and the proof: the same lock scenarios run against Laravel's own classes, level 1 and level 2. See [Solution page](#solution-page).
 
 ---
 
@@ -35,7 +35,7 @@ The idea in one sentence: **Laravel only decides *when* a task is due; my runner
 8. [Trade-offs: would I do this in production?](#trade-offs-would-i-do-this-in-production)
 9. [Questions for you](#questions-for-you)
 10. [Tests](#tests)
-11. [Live demo](#live-demo)
+11. [Solution page](#solution-page)
 
 ---
 
@@ -67,11 +67,11 @@ Try it:
 
 ```bash
 php artisan schedule:list                     # shows the registered tasks
-php artisan scheduler:run-task demo.heartbeat # runs one task by hand, under its run lock
+php artisan scheduler:run-task heartbeat      # runs one task by hand, under its run lock
 php artisan schedule:run                      # what cron calls every minute
 ```
 
-`demo.heartbeat` runs every 15 minutes and records each run in the `demo_runs` table (the demo page shows them). Run `php artisan scheduler:run-task demo.heartbeat --scheduled` twice: the second run logs `Skipped: this scheduled slot was already claimed`. That's the one-server lock doing its job, with the second run standing in for a second host.
+`heartbeat` runs every 15 minutes and records each run in the `heartbeats` table (the solution page lists them). Run `php artisan scheduler:run-task heartbeat --scheduled` twice: the second run logs `Skipped: this scheduled slot was already claimed`. That's the one-server lock doing its job, with the second run standing in for a second host.
 
 ---
 
@@ -170,7 +170,7 @@ Tasks registered through my `Scheduler` don't need the binding: my runner takes 
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────────┐
-│ Application      routes/console.php · App\Demo · any code needing a lock     │
+│ Application      routes/console.php · App\Tasks · any code needing a lock    │
 └──────────────────────────────────────┬───────────────────────────────────────┘
                                        │ depends only on
 ┌──────────────────────────────────────▼───────────────────────────────────────┐
@@ -368,24 +368,16 @@ composer test                  # Pint check + PHPStan (level 7) + tests
   - the runner: overlap, slot, manual vs scheduled runs, store down → `Failed`, release failure, unresolvable task, missing program, command exit codes.
 - **`tests/Feature/Scheduling/Laravel/*`:** the adapter registers background events with the right cron and timezone, and `scheduler:run-task` returns the right exit codes and applies the slot lock only to scheduled runs.
 - **`tests/Unit/ArchitectureTest.php`:** the core may not use `Illuminate`, and the value objects stay final and readonly.
-- **`tests/Feature/Demo/*`:** the demo's claims hold: in the lock lab Laravel's `CacheEventMutex` deletes the next run's lock and stays blocked after a crash while level 2 does neither (level 1 keeps the next run's lock but, without renewal, stays blocked after a crash) (Carbon time instead of sleeping); the race spawns real processes on a shared SQLite file (Laravel and my runner each run once; with a per-process store Laravel runs twice and ours refuses to boot); `PrefixedMutex` isolates visitors; the work-starting endpoints are rate limited.
+- **`tests/Feature/LaravelComparisonTest.php`:** the solution page's claims, against Laravel's own classes on the real lock store. Stolen lock: Laravel's `CacheEventMutex` deletes the next run's lock and lets a third run in; level 1 (`OwnedEventMutex`, one instance per process) and level 2 keep it. Crashed task: levels 0 and 1 stay blocked on the 24 h lease; level 2 recovers after one short lease. `onOneServer()`: once with a shared store, on every host with a per-host store. Carbon time instead of sleeping.
 
 ---
 
-## Live demo
+## Solution page
 
-The page at `/` (`App\Demo`, `resources/views/demo.blade.php`) explains the project visually and lets you try it. Everything live runs on the real lock store and real classes; nothing is scripted in JavaScript.
+The page at `/` (`SolutionPageController`, `resources/views/solution.blade.php`) explains the brief, the design and the trade-offs, and shows the proof as traces recorded from real runs. The traces are asserted by `tests/Feature/LaravelComparisonTest.php`, `TaskRunnerTest` and `LockingServiceProviderTest`, so the page can't drift from the code without a test failing.
 
-| Widget | What really runs |
-|---|---|
-| **Lock lab** | One request runs a scenario three ways, side by side on the same lock table: Laravel's `CacheEventMutex` (the class behind `withoutOverlapping()`), level 1 (`OwnedEventMutex`, one instance per simulated process) and level 2 (my runner's `Mutex`), and returns a trace the page steps through. "The stolen lock" uses a 3 s lease on every side: Laravel documents whole minutes, but `CacheEventMutex` computes `expiresAt * 60`, so a fraction of a minute takes the same code path. |
-| **Two servers, one minute** | Real processes as host A and host B: `scheduler:run-task demo.race --scheduled` for my runner, and `demo:laravel-one-server` (Laravel's `CacheSchedulingMutex`, what `onOneServer()` uses) for Laravel, all given the same tick time. "Store per server" gives Laravel the `array` store (per process, like a `file` cache per container) and asks my runner to boot on `file`, which it refuses. That's a driver check at boot, not proof that a store is shared. |
-| **Run it twice** | `demo.slow`: 10 s of work on a 3 s lease renewed every second, started after the response (`defer()`, so PHP-FPM; `php artisan serve` holds the response until it ends). |
-| **Heartbeat feed** | `demo.heartbeat`, scheduled every 15 minutes through `Scheduler`, records each real run. |
+The one live element is the heartbeat feed: the `heartbeat` task (every 15 minutes, through `Scheduler`) writes a row per real run, and the page lists the last ones. It proves the scheduler runs where the app is deployed.
 
-Each click gets its own lock namespace (`PrefixedMutex`), so visitors never block each other or the real tasks. The demo tasks `demo.race` and `demo.slow` are registered with the runner only, never in Laravel's schedule, so they never run by themselves. The work-starting endpoints are rate limited per IP (`DEMO_RATE_LIMIT`, default 20/min). `DEMO_ENABLED=false` turns the demo's endpoints and tasks off.
+Hosting (Laravel Cloud): Flex compute with scale-to-zero and Serverless Postgres. The environment sleeps between visits and wakes for scheduled tasks, which is why nothing is scheduled more often than every 15 minutes.
 
-Hosting (Laravel Cloud): Flex compute with scale-to-zero and Serverless Postgres. The environment sleeps between visits and wakes for scheduled tasks, which is why nothing is scheduled more often than every 15 minutes, and why the "two servers" are two processes on one instance: the lock lives in the shared database, so two machines race the same way. Don't cache config in the build (`config:cache`): the race passes settings to its child processes through environment variables.
-
-Run it locally: `composer setup`, then serve the app through PHP-FPM (e.g. Laravel Herd) and open `/`. Postgres: set `DB_CONNECTION=pgsql` and the `DB_*` values in `.env`; the lock store stays `LOCK_STORE=locks`.
-
+Run it locally: `composer setup`, then `composer dev` (or any PHP server) and open `/`. Postgres: set `DB_CONNECTION=pgsql` and the `DB_*` values in `.env`; the lock store stays `LOCK_STORE=locks`.

@@ -1,10 +1,10 @@
 <?php
 
-use App\Demo\Tasks\Heartbeat;
 use App\Scheduling\CommandTarget;
 use App\Scheduling\ScheduleOptions;
 use App\Scheduling\Scheduler;
 use App\Scheduling\TaskTarget;
+use App\Tasks\Heartbeat;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
 
@@ -20,7 +20,7 @@ $scheduler->schedule(
     id: Heartbeat::ID,
     cron: Heartbeat::CRON,
     target: new TaskTarget(Heartbeat::class),
-    options: new ScheduleOptions(lockTtlSeconds: 60, description: 'Demo: proves the scheduler runs'),
+    options: new ScheduleOptions(lockTtlSeconds: 60, description: 'Example task: proves the scheduler runs'),
 );
 
 $scheduler->schedule(

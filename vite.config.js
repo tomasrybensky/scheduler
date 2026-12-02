@@ -9,8 +9,8 @@ export default defineConfig({
             input: [
                 'resources/css/app.css',
                 'resources/js/app.js',
-                'resources/css/demo.css',
-                'resources/js/demo.js',
+                'resources/css/solution.css',
+                'resources/js/solution.js',
             ],
             refresh: true,
             fonts: [
