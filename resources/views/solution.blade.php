@@ -7,7 +7,7 @@
     <title>Scheduler &amp; Mutex for Laravel</title>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml">
     <meta name="description" content="Scheduler and Mutex interfaces that don't tie the app to Laravel, with a working Laravel implementation, proven against Laravel's own classes.">
-    @vite(['resources/css/solution.css', 'resources/js/solution.js'])
+    @vite('resources/css/solution.css')
 </head>
 <body>
 <!-- ============ HERO ============ -->
@@ -242,37 +242,6 @@ $scheduler->schedule('feed.import', '*/5 * * * *',
         <h4>Tasks, commands and queued work</h4>
         <p><b><code>TaskTarget</code></b> is the native unit: it renews its lease and knows its <code>scheduledFor()</code>. <b><code>CommandTarget</code></b> is the bridge for existing Artisan commands and binaries, so they don't need rewriting; it gets the lease only.</p>
         <p style="margin-top:8px"><b>A <code>Task</code> isn't a queue job.</b> Laravel queues scheduled work with <code>Schedule::job()</code> (retries, <code>failed_jobs</code>, Horizon); a <code>Task</code> runs in its own process. Queueing stays out of <code>Scheduler</code> because crunz has no queue. Today a task can just dispatch a job: the slot lock gives one dispatch per slot, and the worker prevents overlap (<code>WithoutOverlapping</code>, or my <code>Mutex</code> inside the job). A <code>QueuedTask</code> marker could hand scheduled tasks to a queue; it should be built on your queue adapter, not next to it.</p>
-      </div>
-    </div>
-
-    <h3 class="subhead">How you use it</h3>
-    <div class="codetabs" data-tabs>
-      <div class="tabbar">
-        <button class="on" data-tab="task">Test a task</button>
-        <button data-tab="command">Command target</button>
-        <button data-tab="run">Run &amp; inspect</button>
-      </div>
-      <div class="tabpane" data-pane="task">
-        <p class="panehint">The class is resolved from the container only when due, so constructor injection works; a unit test needs no Laravel.</p>
-<pre>(new ImportFeed($fakeFeed))->run(TaskContext::withoutLock('feed.import'));
-<span class="cm">// throw from run() to fail: logged as Failed, exit code 1</span></pre>
-      </div>
-      <div class="tabpane" data-pane="command" hidden>
-        <p class="panehint">Existing Artisan commands or binaries, as an argv list: no shell, no quoting issues. A non-zero exit is a failure. A command can't call <code>refreshLock()</code>, so it gets the lease only: size <code>lockTtlSeconds</code> to its longest run, or make it a <code>Task</code> if it's frequent and must not overlap.</p>
-<pre>$scheduler->schedule(
-    id: 'backup.nightly',
-    cron: '30 2 * * *',
-    target: new CommandTarget([PHP_BINARY, 'artisan', 'backup:run']),
-);</pre>
-      </div>
-      <div class="tabpane" data-pane="run" hidden>
-        <p class="panehint">Laravel still drives the clock: one crontab line per host.</p>
-<pre><span class="cm"># crontab, on every host</span>
-* * * * * cd /app &amp;&amp; php artisan schedule:run
-
-php artisan schedule:list                          <span class="cm"># what is registered, next due</span>
-php artisan scheduler:run-task reports.daily        <span class="cm"># run now by hand: run lock applies</span>
-php artisan scheduler:run-task reports.daily --scheduled   <span class="cm"># what cron runs: + slot lock</span></pre>
       </div>
     </div>
   </div>
