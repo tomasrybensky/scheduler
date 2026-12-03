@@ -84,10 +84,10 @@
 
     <div class="fair">
       <span class="big">👍</span>
-      <div><b>For most apps, Laravel's scheduler just works:</b> one server, or several with a shared cache, and tasks that finish well before their next run. <code>onOneServer()</code> works too (every server computes the same minute key), and locks are kept apart from cached data, so only <code>cache:clear --locks</code> removes them.</div>
+      <div><b>For most apps, Laravel's scheduler just works:</b> one server, or several with a shared cache, and tasks that finish well before their next run. <code>onOneServer()</code> works too (every server computes the same minute key), and locks are kept apart from cached data, so only <code>cache:clear --locks</code> removes them. And often the scheduler isn't the issue at all, because the work is queued: the scheduler only dispatches it, and the worker kills a job at <code>--timeout</code>, so a slow job can't run twice. One problem remains there: a killed worker's lock stays until it expires.</div>
     </div>
 
-    <p class="lead" style="margin-top:22px;font-size:16px"><b>Where it goes wrong: long tasks.</b> A task the scheduler runs itself (a command or closure) has no timeout, only <code>withoutOverlapping()</code>'s lease, so both sides below apply. A queued job is only dispatched by the scheduler, and the worker kills it at <code>--timeout</code>, so only the right side remains: a killed worker's lock stays until it expires.</p>
+    <p class="lead" style="margin-top:22px;font-size:16px"><b>Where it goes wrong: long tasks.</b> A task the scheduler runs itself (a command or closure) has no timeout, only <code>withoutOverlapping()</code>'s lease, and no lease length is right:</p>
     <div class="dilemma">
       <div class="short">
         <span class="tag l">TTL too short</span>
