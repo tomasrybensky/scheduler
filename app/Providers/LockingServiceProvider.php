@@ -1,12 +1,12 @@
 <?php
 
-namespace App\Locking\Laravel;
+namespace App\Providers;
 
+use App\Locking\Laravel\CacheLockMutex;
 use App\Locking\Mutex;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\ServiceProvider;
 use InvalidArgumentException;
-use Psr\Clock\ClockInterface;
 
 /**
  * Wires the framework-free Mutex into Laravel. The lock store is an explicit cache store name
@@ -17,8 +17,6 @@ class LockingServiceProvider extends ServiceProvider
 {
     public function register(): void
     {
-        $this->app->bindIf(ClockInterface::class, CarbonClock::class, shared: true);
-
         $this->app->singleton(Mutex::class, fn (): Mutex => self::mutexForStore(config('locking.store')));
     }
 

@@ -1,8 +1,8 @@
 <?php
 
-use App\Locking\Laravel\LockingServiceProvider;
 use App\Providers\AppServiceProvider;
-use App\Scheduling\Laravel\SchedulingServiceProvider;
+use App\Providers\LockingServiceProvider;
+use App\Providers\SchedulingServiceProvider;
 
 return [
     AppServiceProvider::class,
