@@ -80,13 +80,14 @@
 <section id="problem">
   <div class="wrap">
     <div class="eyebrow">2 · The problem</div>
-    <h2>Laravel's scheduler is fine, until a frequent task must not overlap</h2>
+    <h2>Laravel's scheduler is fine, until a long command must not overlap</h2>
 
     <div class="fair">
       <span class="big">👍</span>
-      <div><b>For most apps, Laravel's scheduler just works:</b> one server, or several with a shared cache, and tasks that finish well before their next run. <code>onOneServer()</code> works too (every server computes the same minute key), and locks are kept apart from cached data, so only <code>cache:clear --locks</code> removes them. Queued jobs (<code>Schedule::job()</code>) are covered too: the worker kills a job at its <code>--timeout</code>, before <code>retry_after</code> (or a longer <code>WithoutOverlapping</code> lease) runs out, so a slow job is stopped instead of running twice. The scheduler has no such limit: its lock just expires under a running task.</div>
+      <div><b>For most apps, Laravel's scheduler just works:</b> one server, or several with a shared cache, and tasks that finish well before their next run. <code>onOneServer()</code> works too (every server computes the same minute key), and locks are kept apart from cached data, so only <code>cache:clear --locks</code> removes them. Queued jobs (<code>Schedule::job()</code>) are covered too: the worker kills a job at its <code>--timeout</code>, before <code>retry_after</code> (or a longer <code>WithoutOverlapping</code> lease) runs out, so a slow job is stopped instead of running twice.</div>
     </div>
 
+    <p class="lead" style="margin-top:22px;font-size:16px"><b>Scheduled commands are different.</b> <code>Schedule::command()</code> runs them from the scheduler itself, with no timeout and only <code>withoutOverlapping()</code>'s lease, which just expires under a running command. The longer the command, the more likely that is, and no lease length is right:</p>
     <div class="dilemma">
       <div class="short">
         <span class="tag l">TTL too short</span>
@@ -109,7 +110,7 @@
       </div>
       <div class="knob">
         <div class="slider"><span style="left:22%"></span><span style="left:76%"></span></div>
-        <div class="sliderlbl"><span>◀ short TTL: overlaps</span><span><b style="color:var(--ink)">no TTL is right for a frequent, variable task</b></span><span>long TTL: stuck after a crash ▶</span></div>
+        <div class="sliderlbl"><span>◀ short TTL: overlaps</span><span><b style="color:var(--ink)">no lease is right for a long, variable command</b></span><span>long TTL: stuck after a crash ▶</span></div>
         <div class="escape"><span class="tag o">My answer</span> a short lease <b>+</b> renewed while running (no overlap) <b>+</b> released only by its owner (no cascade) removes the trade-off.</div>
       </div>
     </div>
