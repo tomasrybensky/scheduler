@@ -126,6 +126,8 @@ public function run(TaskContext $context): void
 }
 ```
 
+Renewal is cooperative: nothing renews the lease while a single step runs, and there is no background process (see D6). Size `lockTtlSeconds` to the **longest gap between two `refreshLock()` calls**, not to the whole run (e.g. 60 s for batches of about 10 s), and above any step that can't be split. If a step stalls past the lease anyway, the next run can start, and the stalled run stops at its next refresh with `LockLost`. Calling `refreshLock()` often is cheap: one indexed update, and calls closer than 1 s apart are skipped.
+
 ### Use the Mutex anywhere
 
 ```php

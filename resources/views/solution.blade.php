@@ -292,6 +292,13 @@ php artisan scheduler:run-task reports.daily --scheduled   <span class="cm"># wh
       </div>
     </div>
 
+    <div class="callout" style="margin-top:20px">
+      <div class="ic">⏱️</div>
+      <div>
+        <h4>A short lease is not a silver bullet</h4>
+        <p>Renewal is done by the task: it calls <code>refreshLock()</code> between chunks of work. Nothing renews the lease while a single step runs. That's deliberate: a timer signal is delayed during blocking I/O, and a separate process would keep a hung task's lock alive. So size the lease to the <b>longest gap between refreshes</b>, not the whole run (e.g. 60 s for batches of about 10 s), and above any single step that can't be split. If a step still stalls past the lease, the next run can start, and the stalled one stops at its next refresh (<code>LockLost</code>). The 3 s leases on this page are only there to keep the examples short.</p>
+      </div>
+    </div>
     <p class="fine" style="margin-top:16px"><b>An alternative I tried and dropped:</b> binding my Mutex into Laravel's own scheduler (it picks up a bound <code>EventMutex</code>, <code>Schedule.php:152</code>). It only stops the cascade, a late run deleting the next run's lock; the overlap itself needs renewal, which <code>EventMutex</code> can't do. <code>onOneServer()</code> already works with a shared cache.</p>
     <h3 class="subhead">How you use it</h3>
     <div class="cmpcol">
