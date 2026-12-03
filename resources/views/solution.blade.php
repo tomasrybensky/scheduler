@@ -147,7 +147,7 @@
         <div class="chip" style="margin-top:10px">or Redis<small>anything else is refused at boot</small></div>
       </div>
     </div>
-    <div class="swap">Swap the engine? <span class="chip" style="background:var(--lara-bg)">Laravel</span> ⇄ <span class="chip" style="background:#f1f5f9">crunz</span> only the red box changes, for features both engines support. Tasks, runner and locks stay. (Designed, not built: see the README.)</div>
+    <div class="swap">Swap the engine? <span class="chip" style="background:var(--lara-bg)">Laravel</span> ⇄ <span class="chip" style="background:#f1f5f9">crunz</span> only the red box changes, for features both engines support. Tasks, runner and locks stay. (The crunz adapter isn&rsquo;t built.)</div>
   </div>
 </section>
 
@@ -242,7 +242,7 @@ $scheduler->schedule('feed.import', '*/5 * * * *',
       <div>
         <h4>Two targets, and no queue</h4>
         <p><b><code>TaskTarget</code></b> is the native unit: it renews its lease and knows its <code>scheduledFor()</code>. <b><code>CommandTarget</code></b> is the bridge for existing Artisan commands and binaries, so they don't need rewriting; it gets the lease only.</p>
-        <p style="margin-top:8px"><b>A <code>Task</code> isn't a queue job.</b> Laravel queues scheduled work with <code>Schedule::job()</code> (retries, <code>failed_jobs</code>, Horizon); a <code>Task</code> runs in its own process. Queueing stays out of <code>Scheduler</code> because crunz has no queue. Today a task can just dispatch a job: the slot lock gives one dispatch per slot, and the worker prevents overlap (<code>WithoutOverlapping</code>, or my <code>Mutex</code> inside the job). A <code>QueuedTask</code> marker is designed in the README, to be built on your queue adapter rather than next to it.</p>
+        <p style="margin-top:8px"><b>A <code>Task</code> isn't a queue job.</b> Laravel queues scheduled work with <code>Schedule::job()</code> (retries, <code>failed_jobs</code>, Horizon); a <code>Task</code> runs in its own process. Queueing stays out of <code>Scheduler</code> because crunz has no queue. Today a task can just dispatch a job: the slot lock gives one dispatch per slot, and the worker prevents overlap (<code>WithoutOverlapping</code>, or my <code>Mutex</code> inside the job). A <code>QueuedTask</code> marker could hand scheduled tasks to a queue; it should be built on your queue adapter, not next to it.</p>
       </div>
     </div>
 
@@ -437,7 +437,7 @@ $mutex->synchronized("import:customer:{$id}", 120, fn (Lock $lock) => $importer-
     </div>
     <div class="recommend">
       <h3>My recommendation</h3>
-      <p>Keep Laravel's scheduler with a shared cache for most tasks. Use my Mutex with renewal for frequent or long tasks that must not overlap: inside the task or job, or through my runner. Take the full Scheduler abstraction only if the move to crunz is decided.</p>
+      <p>Keep Laravel's scheduler with a shared cache for most tasks. Use my Mutex with renewal for frequent or long tasks that must not overlap: inside the task or job, or by registering just those tasks through my Scheduler (the rest stay on <code>Schedule::</code>). Take the full Scheduler abstraction only if the move to crunz is decided.</p>
     </div>
   </div>
 </section>
