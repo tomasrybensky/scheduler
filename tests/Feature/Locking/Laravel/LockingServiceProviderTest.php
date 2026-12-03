@@ -42,7 +42,7 @@ it('measures the refresh throttle on Carbon time even when another clock is boun
 
     $lock->refresh();
 
-    expect(DB::table('mutex_locks')->where('key', 'lock:reports')->value('expiration'))->toBe(1_800_000_012);
+    expect(DB::table('cache_locks')->where('key', 'lock:reports')->value('expiration'))->toBe(1_800_000_012);
 });
 
 it('takes redis locks from the dedicated locks connection', function () {

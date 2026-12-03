@@ -17,13 +17,13 @@ beforeEach(function () {
  */
 function storedExpiration(string $name): int
 {
-    return (int) DB::table('mutex_locks')->where('key', 'lock:'.$name)->value('expiration');
+    return (int) DB::table('cache_locks')->where('key', 'lock:'.$name)->value('expiration');
 }
 
-it('stores the lock in the mutex_locks table under the lock prefix', function () {
+it('stores the lock in the cache_locks table under the lock prefix', function () {
     $lock = $this->mutex->acquire('reports', 60);
 
-    $this->assertDatabaseHas('mutex_locks', [
+    $this->assertDatabaseHas('cache_locks', [
         'key' => 'lock:reports',
         'owner' => $lock->owner(),
         'expiration' => 1_800_000_060,

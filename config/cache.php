@@ -85,17 +85,17 @@ return [
         ],
 
         /*
-        | Dedicated, durable stores for App\Locking\Mutex (see config/locking.php). They hold
-        | only locks: the database store uses our own mutex_locks table, the Redis store the
+        | Dedicated, durable stores for App\Locking\Mutex (see config/locking.php). The database
+        | store uses Laravel's own cache_locks table (keys prefixed "lock:"), the Redis store the
         | separate "locks" connection (its own database, never REDIS_URL).
         */
 
         'locks' => [
             'driver' => 'database',
             'connection' => env('LOCK_DB_CONNECTION'),
-            'table' => 'mutex_locks',
+            'table' => env('DB_CACHE_TABLE', 'cache'),
             'lock_connection' => env('LOCK_DB_CONNECTION'),
-            'lock_table' => 'mutex_locks',
+            'lock_table' => 'cache_locks',
             'lock_lottery' => [2, 100],
             'prefix' => 'lock:',
         ],

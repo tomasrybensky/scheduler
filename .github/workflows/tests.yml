@@ -13,6 +13,27 @@ jobs:
   ci:
     runs-on: ubuntu-latest
 
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: lock_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      # Runs the Mutex contract suite against PostgreSQL too (the demo's lock store).
+      LOCK_TEST_PGSQL_DATABASE: lock_test
+      LOCK_TEST_PGSQL_USER: postgres
+      LOCK_TEST_PGSQL_PASSWORD: postgres
+
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -24,6 +45,7 @@ jobs:
         with:
           php-version: '8.5'
           tools: composer:v2
+          extensions: pdo_pgsql
           coverage: none
 
       - name: Setup Node

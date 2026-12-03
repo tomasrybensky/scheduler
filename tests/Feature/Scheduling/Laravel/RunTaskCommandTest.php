@@ -16,7 +16,7 @@ it('runs a registered task and exits with 0', function () {
     $this->artisan('scheduler:run-task', ['id' => 'demo'])->assertExitCode(0);
 
     expect(RecordingTask::$runs)->toBe(1);
-    $this->assertDatabaseCount('mutex_locks', 0);
+    $this->assertDatabaseCount('cache_locks', 0);
 });
 
 it('skips and exits with 0 while the task is already running', function () {

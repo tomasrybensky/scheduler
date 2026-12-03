@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\SolutionPageController;
 use Illuminate\Support\Facades\Route;
 
-Route::view('/', 'welcome')->name('home');
+Route::get('/', SolutionPageController::class)->name('home');
