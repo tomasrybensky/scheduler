@@ -84,16 +84,7 @@
 
     <div class="fair">
       <span class="big">👍</span>
-      <div><b>For most apps, Laravel's scheduler just works:</b> one server, or several with a shared cache, and tasks that finish well before their next run. <code>onOneServer()</code> works too (every server computes the same minute key), and locks are kept apart from cached data, so only <code>cache:clear --locks</code> removes them.</div>
-    </div>
-
-    <div class="callout positive" style="margin-top:14px">
-      <div class="ic">📬</div>
-      <div>
-        <h4>Scheduled work dispatched to a queue: Laravel releases by owner there</h4>
-        <p>With <code>Schedule::job(…)</code> the scheduler's lock only guards the dispatch. <code>WithoutOverlapping</code> takes the lock <b>in the worker</b> and releases it through the same lock object; <code>ShouldBeUnique</code> stores the owner on the job. So a late finish can't delete the next run's lock, but a job that outlives <code>expireAfter</code> still overlaps the next one: release by owner stops the cascade, not the overlap.</p>
-<p><b>What's still missing:</b> renewal. A long <code>expireAfter</code> lets a killed worker block the job; a short one lets a slow job overlap. A renewable <code>Mutex</code> inside <code>handle()</code> fits there.</p>
-      </div>
+      <div><b>For most apps, Laravel's scheduler just works:</b> one server, or several with a shared cache, and tasks that finish well before their next run. <code>onOneServer()</code> works too (every server computes the same minute key), and locks are kept apart from cached data, so only <code>cache:clear --locks</code> removes them. Queued jobs (<code>Schedule::job()</code> with <code>WithoutOverlapping</code>) even release by owner, but face the same lease choice below: no renewal.</div>
     </div>
 
     <div class="dilemma">
