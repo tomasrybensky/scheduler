@@ -20,7 +20,7 @@
       <p>My solution to the brief: interfaces for a scheduler you can switch from Laravel to crunz, and my own mutex contract, with a working implementation on Laravel. My view: Laravel's lock is fine for most apps; where it fails (frequent tasks that must not overlap) I fix it at two levels. The lock is the valuable part; the Scheduler abstraction is worth it only if the move to crunz is real.</p>
       <div class="meta">Tomáš Rybenský · December 2026 · PHP 8.3+, Laravel 13, PostgreSQL</div>
       <a class="btn go" href="#brief">How I read the brief ↓</a>
-      <a class="btn ghost" href="#proof">See the proof</a>
+      <a class="btn ghost" href="#behaviour">See it side by side</a>
       <a class="btn ghost" href="{{ $repoUrl }}">Source on GitHub</a>
     </div>
     <div class="glance">
@@ -39,7 +39,7 @@
 <section class="summary">
   <div class="wrap">
     <nav class="toc">
-      <a href="#brief">1 Brief</a><a href="#problem">2 Problem</a><a href="#built">3 What I built</a><a href="#scheduler">4 Scheduler</a><a href="#mutex">5 Mutex</a><a href="#proof">6 Proof</a><a href="#tradeoffs">7 Trade-offs</a>
+      <a href="#brief">1 Brief</a><a href="#problem">2 Problem</a><a href="#built">3 What I built</a><a href="#scheduler">4 Scheduler</a><a href="#mutex">5 Mutex</a><a href="#behaviour">6 Side by side</a><a href="#tradeoffs">7 Trade-offs</a>
     </nav>
   </div>
 </section>
@@ -334,11 +334,11 @@ $mutex->synchronized("import:customer:{$id}", 120, fn (Lock $lock) => $importer-
 </section>
 
 <!-- ============ PROOF ============ -->
-<section id="proof">
+<section id="behaviour">
   <div class="wrap">
-    <div class="eyebrow">6 · Proof</div>
-    <h2>The same scenarios, three ways</h2>
-    <p class="lead">Recorded from real runs on PostgreSQL and asserted in the test suite: <code>tests/Feature/LaravelComparisonTest.php</code> runs Laravel's own classes next to mine. Lease 3 s on every side (shorter than <code>withoutOverlapping()</code>'s one-minute minimum, same code path).</p>
+    <div class="eyebrow">6 · Side by side</div>
+    <h2>How each level behaves</h2>
+    <p class="lead">The same situations, run on each level. Leases are shortened to a few seconds so the examples stay readable.</p>
 
     <h3 class="subhead">The stolen lock</h3>
     <div class="trace">
@@ -346,7 +346,7 @@ $mutex->synchronized("import:customer:{$id}", 120, fn (Lock $lock) => $importer-
         <thead><tr><th>Step</th><th class="l">Level 0: Laravel as it ships</th><th class="b">Level 1 (binding)</th><th class="o">Level 2 (my runner)</th></tr></thead>
         <tbody>
           <tr><td><span class="actor-tag" style="background:var(--a)">A</span> takes the lock</td><td>acquired</td><td>acquired, handle kept</td><td>acquired, owner <code>59bcdf…</code></td></tr>
-          <tr><td>3 s pass, A still works</td><td colspan="3" class="mid">lease expired on every side</td></tr>
+          <tr><td>A's lease runs out while A still works</td><td colspan="2" class="mid">a run longer than its lease: nothing can renew it</td><td class="mid">only if A stalls between two refreshes (a frozen query); its next <code>refreshLock()</code> then throws <code>LockLost</code> and A stops</td></tr>
           <tr><td><span class="actor-tag" style="background:var(--b)">B</span> is due</td><td>acquired (takeover)</td><td>acquired (takeover)</td><td>acquired (takeover), owner <code>c6e40c…</code></td></tr>
           <tr><td><span class="actor-tag" style="background:var(--a)">A</span> finishes, releases</td><td class="bad"><code>forceRelease()</code>: deleted B's lock</td><td class="good">released through A's handle: B's lock kept</td><td class="good"><code>release()</code> returned false: B's lock kept</td></tr>
           <tr><td><span class="actor-tag" style="background:var(--c)">C</span> is due, B still runs</td><td class="bad">acquired: C runs next to B</td><td class="good">false: skipped</td><td class="good">null: skipped</td></tr>
@@ -378,7 +378,7 @@ $mutex->synchronized("import:customer:{$id}", 120, fn (Lock $lock) => $importer-
         </tbody>
       </table>
     </div>
-    <p class="fine">With a shared store Laravel is right too. The boot check catches local drivers, but it can't prove a store is shared: that stays an infrastructure assumption. Tests: <code>LaravelComparisonTest</code>, <code>TaskRunnerTest</code> (slot), <code>LockingServiceProviderTest</code> (boot check).</p>
+    <p class="fine">With a shared store Laravel is right too. The boot check catches local drivers, but it can't prove a store is shared: that stays an infrastructure assumption.</p>
 
     <h3 class="subhead">Run it twice</h3>
     <div class="trace">
@@ -389,7 +389,6 @@ $mutex->synchronized("import:customer:{$id}", 120, fn (Lock $lock) => $importer-
         </tbody>
       </table>
     </div>
-    <p class="fine">Tests: <code>TaskRunnerTest</code> (run lock), <code>MutexContractTest</code> (renewal, on SQLite and PostgreSQL).</p>
 
     <div class="feed">
       <h5><span class="pill live">live</span> On Laravel Cloud: the scheduler's own heartbeat task, every 15 minutes</h5>
@@ -435,7 +434,7 @@ $mutex->synchronized("import:customer:{$id}", 120, fn (Lock $lock) => $importer-
         <div class="cost">cost: a new API, Laravel extras re-exposed by hand</div>
       </div>
     </div>
-    <p class="fine">The brief asks for level 2, so it's built in full; level 1 is the lighter answer to the mutex half. <a href="#proof">The proof</a> compares all three.</p>
+    <p class="fine">The brief asks for level 2, so it's built in full; level 1 is the lighter answer to the mutex half. <a href="#behaviour">Side by side</a> shows all three.</p>
     <h3 class="subhead">Where I'd push back</h3>
     <p class="lead">An adapter pays off when a swap is likely, several implementations exist, or a library leaks into many places. Otherwise it's cost paid now for a maybe-later. The scheduler is the second case.</p>
     <div class="scale">
