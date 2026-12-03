@@ -109,10 +109,12 @@ final class SendDailyReport implements Task
 
     public function run(TaskContext $context): void
     {
-        $this->mailer->sendDaily();
+        $this->mailer->sendDaily($context->scheduledFor());   // the slot this run belongs to; null when run by hand
     }
 }
 ```
+
+`scheduledFor()` is the same on every host for a given slot, so it works as an idempotency key ("the report for 03:00").
 
 ### Long tasks: renew the lease
 
@@ -128,6 +130,8 @@ public function run(TaskContext $context): void
 
 Renewal is cooperative: nothing renews the lease while a single step runs, and there is no background process (see D6). Size `lockTtlSeconds` to the **longest gap between two `refreshLock()` calls**, not to the whole run (e.g. 60 s for batches of about 10 s), and above any step that can't be split. If a step stalls past the lease anyway, the next run can start, and the stalled run stops at its next refresh with `LockLost`. Calling `refreshLock()` often is cheap: one indexed update, and calls closer than 1 s apart are skipped.
 
+**Commands can't renew.** A `CommandTarget` runs in a child process that has no `TaskContext`, so it gets the lease only: size `lockTtlSeconds` to the command's maximum runtime. That's Laravel's TTL dilemma again (with release by owner), so a command that is frequent and must not overlap is worth turning into a `Task`. (The runner could renew on the child's behalf while it's alive; see [Not built](#not-built-and-how-it-would-be).)
+
 ### Use the Mutex anywhere
 
 ```php
@@ -138,6 +142,29 @@ if ($lock = $mutex->acquire('reports', 60)) {
     try { /* ... */ } finally { $lock->release(); }
 }
 ```
+
+### Queued work: a `Task` isn't a queue job
+
+In Laravel, `Schedule::job()` and `Artisan::queue()` put scheduled work on a queue with retries, backoff, `failed_jobs` and Horizon. A `Task` has none of that: it runs synchronously in its own `scheduler:run-task` process. Queueing isn't part of the `Scheduler` contract because crunz has no queue: scheduling decides *when*, the queue decides *where, with retries*.
+
+What works today is a task that only dispatches:
+
+```php
+final class QueueDailyReports implements Task
+{
+    public function __construct(private JobQueue $queue) {}     // your queue adapter, or Laravel's dispatch()
+
+    public function run(TaskContext $context): void
+    {
+        $this->queue->push(new GenerateDailyReports($context->scheduledFor()));
+    }
+}
+
+$scheduler->schedule('reports.queue', '0 3 * * *', new TaskTarget(QueueDailyReports::class),
+    new ScheduleOptions(preventOverlap: false));   // the slot lock gives one dispatch per slot
+```
+
+The locks split. The scheduler guarantees **one dispatch per slot**; the **worker** guarantees that runs don't overlap, with Laravel's `WithoutOverlapping` job middleware, or my `Mutex` inside `handle()` when the job is long and needs renewal. Laravel works the same way: `Schedule::job()->withoutOverlapping()` only protects the dispatch, not the run. If most scheduled entries end up queued, see `QueuedTask` under [Not built](#not-built-and-how-it-would-be).
 
 ### Run a task by hand
 
@@ -240,7 +267,7 @@ Each of these was a real choice. The alternatives are in the right-hand column.
 | D2 | Where locking lives | In my `TaskRunner`, in the `run-task` process | Binding my mutex into Laravel's scheduler (it uses a bound `EventMutex`/`SchedulingMutex`, `Schedule.php:152-158`): **built, then dropped.** Keeping the handle per event gives release by owner, but only for foreground tasks (with `runInBackground()` the release happens in `schedule:finish`, which has no handle), and it can't renew a lease. Release by owner only stops the cascade; the overlap needs renewal. `onOneServer()` already works with a shared cache |
 | D3 | Mutex API | `acquire(): ?Lock` with owner-checked `refresh()` / `release()`, plus `synchronized()` | Boolean `acquire(key)` / `release(key)` (anyone can release any key, which is Laravel's flaw); callback-only (no lease renewal) |
 | D4 | Lock stores | Database (default) and Redis, both through Laravel's atomic locks | Native DB locks (`GET_LOCK`, advisory: hold a connection for the whole job, break with poolers, no SQLite); `flock` (one machine only) |
-| D5 | What runs | `TaskTarget` (class of `Task`, resolved when due) and `CommandTarget` (argv, no shell) | A command string (escaping and injection); closures (no stable identity, can't run in another process without serialization); a `Task` instance (would cross a process boundary and be built every minute) |
+| D5 | What runs | `TaskTarget` (class of `Task`, resolved when due): the native unit, with renewal and `scheduledFor()`. `CommandTarget` (argv, no shell): the bridge for existing Artisan commands and binaries, so they don't need rewriting; lease only, no renewal | A command string (escaping and injection); closures (no stable identity, can't run in another process without serialization); a `Task` instance (would cross a process boundary and be built every minute) |
 | D6 | TTL and renewal | TTL per task, sized to its maximum runtime; long tasks call `refreshLock()` | Automatic renewal with `pcntl` `SIGALRM` (needs the extension, delayed while waiting on a slow query or I/O); a supervisor process (more moving parts) |
 | D7 | Overlap vs one server | Two locks, **both on by default** | Laravel's defaults (both off) fit one scheduler instance with infrequent tasks. I assume several hosts, where duplicates are almost always a bug, and the insurance costs one write per run |
 | — | Naming | `Task`, not `Job` | "Job" means a queue job in Laravel. These tasks never touch a queue or the `jobs` table |
@@ -299,12 +326,9 @@ return $schedule;
 
 You then bind `Scheduler` to `CrunzScheduler` and change the crontab line to `vendor/bin/crunz schedule:run`. crunz's own `preventOverlapping()` isn't used, for the same reason Laravel's isn't.
 
-**Queues.** A real application would push heavy work to a queue. Scheduling (*when*) and queueing (*where, with retries*) are separate concerns, and crunz has no queue, so it isn't part of the `Scheduler` contract. There are two ways to connect them:
+**`QueuedTask`, for when many scheduled entries are queued.** A marker interface plus a `TaskQueue` port. For a `QueuedTask`, the runner claims the slot and pushes `{taskId, slot}` instead of running it. One generic worker job then calls the same `TaskRunner`, which takes the run lock **in the worker**, so the task can renew it there. Only the id travels, because tasks are resolved by class. Open decisions: whether a worker that finds the run lock held releases the job back with a delay or drops it, and making sure a retry never needs the slot again (otherwise it would find the slot taken and silently skip). It isn't built because its shape should follow your existing queue adapter (question 5), not duplicate it.
 
-- **Composition (start here):** a `Task` whose `run()` only dispatches a job through the app's own queue adapter.
-- **A marker interface** such as `QueuedTask`: the runner pushes `{taskId, slot}` to the queue and the worker calls the same `TaskRunner`.
-
-Either way the locks need care. The **slot** lock is taken at *dispatch*, and the **run** lock in the *worker*; otherwise a queue retry would find its slot taken and silently skip. For queue jobs themselves, Laravel's tools apply: `ShouldBeUniqueUntilProcessing` plus `WithoutOverlapping` ("process the latest state once"), and `#[DebounceFor]` for bursts. Note that `Schedule::job()->withoutOverlapping()` only protects the *dispatch*, not the run.
+**Renewal for commands.** The runner already waits on the child process in a `stream_select()` loop. With a timeout of about a third of the lease, it could refresh the run lock between waits, so the lease lives exactly as long as the child. Paired with a `maxRuntimeSeconds` option that kills the child, a hung command can't hold the lock forever (the objection in D6). It would give existing Artisan commands the main benefit without rewriting them as tasks. Not built, to keep the scope tight.
 
 **`flock` store.** On a single server, a `FlockMutex` would be the simplest *and* most correct option. The kernel releases the lock when the process dies, so no TTL is needed. It wasn't built because it contradicts the multi-host assumption, and with several hosts it fails open.
 
@@ -323,7 +347,7 @@ I built what the brief asks for, and kept the contracts small. The abstraction s
 - **`Task` earns its place through the lock, not the plain class.** An Artisan command is already a class with injected dependencies, testable, and run in its own process with `runInBackground()`, like these tasks. (Jobs via `Schedule::job(SendDailyReport::class)` and invokable classes via `Schedule::call(SendDailyReport::class)->name('reports.daily')` are resolved when due too; invokable classes run inside `schedule:run` and need `name()` before `withoutOverlapping()`.) What `Task` adds is the lock it runs under (`TaskContext::refreshLock()`, release by owner) and independence from Laravel itself. For a Laravel → crunz switch alone, commands would do: crunz can run `php artisan reports:daily` too.
 - **The switch rarely happens,** and the cost of the abstraction is paid every day until it does.
 
-An adapter pays off when a swap is likely, several implementations exist, or a library leaks into many places. Otherwise it's cost paid now for a maybe-later. The scheduler is the second case.
+An adapter pays off when a swap is likely, several implementations exist, or a library leaks into many places. Otherwise it's cost paid now for a maybe-later. For the scheduler, none of the three holds yet: the swap is a maybe, there's one implementation, and scheduling already lives in one file.
 
 **The `Mutex`: when it's needed.** Laravel's scheduler lock is fine for most apps. What it adds is renewal, for frequent or long tasks that must not overlap; release by owner keeps that safe. It's useful beyond the scheduler too. That's the consistent bottom line: the scheduling abstraction is the weak part; the lock (the `Mutex`, renewal, release by owner) is what's worth having.
 

@@ -17,7 +17,7 @@
     <div>
       <span class="pill live">Take-home task · PHP developer · Emorfiq</span>
       <h1 style="margin-top:16px">Scheduler &amp; Mutex: scheduling in Laravel <em>without being tied to it</em>.</h1>
-      <p>My solution to the brief: interfaces for a scheduler you can switch from Laravel to crunz, and my own mutex contract, with a working implementation on Laravel. My view: Laravel's lock is fine for most apps; it fails for frequent or long tasks that must not overlap, because it can't renew a lease. Renewal plus release by owner is the valuable part; the Scheduler abstraction is worth it only if the move to crunz is real.</p>
+      <p>My solution to the brief: interfaces for a scheduler you can switch from Laravel to crunz, and my own mutex contract, with a working implementation on Laravel. Laravel decides <i>when</i> a task is due; my runner decides <i>how</i> it runs: under a short lease that the task renews while it works, released only by its owner.</p>
       <div class="meta">Tomáš Rybenský · December 2026 · PHP 8.3+, Laravel 13, PostgreSQL</div>
       <a class="btn go" href="#brief">How I read the brief ↓</a>
       <a class="btn ghost" href="#behaviour">See it side by side</a>
@@ -84,7 +84,7 @@
 
     <div class="fair">
       <span class="big">👍</span>
-      <div><b>For most apps, Laravel's scheduler just works:</b> one server, or several with a shared cache, and tasks that finish well before their next run. <code>onOneServer()</code> works too (every server computes the same minute key), and locks are kept apart from cached data, so only <code>cache:clear --locks</code> removes them. Queued jobs (<code>Schedule::job()</code> with <code>WithoutOverlapping</code>) even release by owner, but face the same lease choice below: no renewal.</div>
+      <div><b>For most apps, Laravel's scheduler just works:</b> one server, or several with a shared cache, and tasks that finish well before their next run. <code>onOneServer()</code> works too (every server computes the same minute key), and locks are kept apart from cached data, so only <code>cache:clear --locks</code> removes them. Queued jobs (<code>Schedule::job()</code>) are covered too: the worker kills a job at its <code>--timeout</code>, before <code>retry_after</code> (or a longer <code>WithoutOverlapping</code> lease) runs out, so a slow job is stopped instead of running twice. The scheduler has no such limit: its lock just expires under a running task.</div>
     </div>
 
     <div class="dilemma">
@@ -186,7 +186,8 @@ final readonly class ScheduleOptions
 }
 
 <span class="cm">// Target: TaskTarget(class-string&lt;Task&gt;) or CommandTarget(list&lt;string&gt; $argv), no shell</span>
-<span class="cm">// TaskContext: taskId(), refreshLock(?int $ttlSeconds = null), throws LockLost</span></pre>
+<span class="cm">// TaskContext: taskId(), scheduledFor(): ?DateTimeImmutable (null = run by hand),</span>
+<span class="cm">//              refreshLock(?int $ttlSeconds = null), throws LockLost</span></pre>
     </div>
 
     <h3 class="subhead">Compared with an Artisan command</h3>
@@ -235,6 +236,15 @@ $scheduler->schedule('feed.import', '*/5 * * * *',
     new ScheduleOptions(lockTtlSeconds: 60));</pre>
       </div>
     </div>
+    <div class="callout" style="margin-top:20px">
+      <div class="ic">📬</div>
+      <div>
+        <h4>Two targets, and no queue</h4>
+        <p><b><code>TaskTarget</code></b> is the native unit: it renews its lease and knows its <code>scheduledFor()</code>. <b><code>CommandTarget</code></b> is the bridge for existing Artisan commands and binaries, so they don't need rewriting; it gets the lease only.</p>
+        <p style="margin-top:8px"><b>A <code>Task</code> isn't a queue job.</b> Laravel queues scheduled work with <code>Schedule::job()</code> (retries, <code>failed_jobs</code>, Horizon); a <code>Task</code> runs in its own process. Queueing stays out of <code>Scheduler</code> because crunz has no queue. Today a task can just dispatch a job: the slot lock gives one dispatch per slot, and the worker prevents overlap (<code>WithoutOverlapping</code>, or my <code>Mutex</code> inside the job). A <code>QueuedTask</code> marker is designed in the README, to be built on your queue adapter rather than next to it.</p>
+      </div>
+    </div>
+
     <h3 class="subhead">How you use it</h3>
     <div class="codetabs" data-tabs>
       <div class="tabbar">
@@ -248,7 +258,7 @@ $scheduler->schedule('feed.import', '*/5 * * * *',
 <span class="cm">// throw from run() to fail: logged as Failed, exit code 1</span></pre>
       </div>
       <div class="tabpane" data-pane="command" hidden>
-        <p class="panehint">Existing Artisan commands or binaries, as an argv list: no shell, no quoting issues. A non-zero exit is a failure.</p>
+        <p class="panehint">Existing Artisan commands or binaries, as an argv list: no shell, no quoting issues. A non-zero exit is a failure. A command can't call <code>refreshLock()</code>, so it gets the lease only: size <code>lockTtlSeconds</code> to its longest run, or make it a <code>Task</code> if it's frequent and must not overlap.</p>
 <pre>$scheduler->schedule(
     id: 'backup.nightly',
     cron: '30 2 * * *',
@@ -296,7 +306,7 @@ php artisan scheduler:run-task reports.daily --scheduled   <span class="cm"># wh
       <div class="ic">⏱️</div>
       <div>
         <h4>A short lease is not a silver bullet</h4>
-        <p>Renewal is done by the task: it calls <code>refreshLock()</code> between chunks of work. Nothing renews the lease while a single step runs. That's deliberate: a timer signal is delayed during blocking I/O, and a separate process would keep a hung task's lock alive. So size the lease to the <b>longest gap between refreshes</b>, not the whole run (e.g. 60 s for batches of about 10 s), and above any single step that can't be split. If a step still stalls past the lease, the next run can start, and the stalled one stops at its next refresh (<code>LockLost</code>).</p>
+        <p>Renewal is done by the task: it calls <code>refreshLock()</code> between chunks of work. Nothing renews the lease while a single step runs. That's deliberate: a timer signal is delayed during blocking I/O, and a separate process would keep a hung task's lock alive. So size the lease to the <b>longest gap between refreshes</b>, not the whole run (e.g. 60 s for batches of about 10 s), and above any single step that can't be split. If a step still stalls past the lease, the next run can start, and the stalled one stops at its next refresh (<code>LockLost</code>). A <code>CommandTarget</code> can't renew at all: it gets the lease only, like Laravel.</p>
       </div>
     </div>
     <p class="fine" style="margin-top:16px"><b>An alternative I tried and dropped:</b> binding my Mutex into Laravel's own scheduler (it picks up a bound <code>EventMutex</code>, <code>Schedule.php:152</code>). It only stops the cascade, a late run deleting the next run's lock; the overlap itself needs renewal, which <code>EventMutex</code> can't do. <code>onOneServer()</code> already works with a shared cache.</p>
@@ -340,7 +350,7 @@ $mutex->synchronized("import:customer:{$id}", 120, fn (Lock $lock) => $importer-
           <tr><td><span class="actor-tag" style="background:var(--a)">A</span> takes the lock</td><td>acquired</td><td>acquired, owner <code>59bcdf…</code></td></tr>
           <tr><td>A's lease runs out while A still works</td><td class="mid">any run longer than its lease: nothing renews it</td><td class="mid">only if A stalls between two refreshes (a frozen query)</td></tr>
           <tr><td><span class="actor-tag" style="background:var(--b)">B</span> is due</td><td class="bad">acquired: <b>A and B run at once</b></td><td class="bad">acquired: A and B overlap until A's next <code>refreshLock()</code> throws <code>LockLost</code> and A stops</td></tr>
-          <tr><td><span class="actor-tag" style="background:var(--a)">A</span> finishes, releases</td><td class="bad"><code>forceRelease()</code>: deleted B's lock</td><td class="good"><code>release()</code> returned false: B's lock kept</td></tr>
+          <tr><td><span class="actor-tag" style="background:var(--a)">A</span> ends, releases</td><td class="bad">A finishes · <code>forceRelease()</code>: deleted B's lock</td><td class="good">A stopped by <code>LockLost</code> · <code>release()</code> returned false: B's lock kept</td></tr>
           <tr><td><span class="actor-tag" style="background:var(--c)">C</span> is due, B still runs</td><td class="bad">acquired: C joins B</td><td class="good">null: skipped</td></tr>
         </tbody>
       </table>
@@ -376,8 +386,9 @@ $mutex->synchronized("import:customer:{$id}", 120, fn (Lock $lock) => $importer-
     <div class="trace">
       <table>
         <tbody>
-          <tr><td><span class="actor-tag" style="background:var(--a)">1</span> run 1</td><td>12 min of work on a 60 s lease, <code>refreshLock()</code> after each batch (about 10 s) · <b>Succeeded</b>, lock released</td></tr>
-          <tr><td><span class="actor-tag" style="background:var(--b)">2</span> run 2, due 5 min later</td><td class="good"><i>Skipped: the previous run is still in progress</i></td></tr>
+          <tr><td><span class="actor-tag" style="background:var(--a)">1</span> run 1 starts</td><td>12 min of work on a 60 s lease, <code>refreshLock()</code> after each batch (about 10 s)</td></tr>
+          <tr><td><span class="actor-tag" style="background:var(--b)">2</span> run 2, due 5 min in, run 1 still working</td><td class="good"><i>Skipped: the previous run is still in progress</i></td></tr>
+          <tr><td><span class="actor-tag" style="background:var(--a)">1</span> run 1 ends at 12 min</td><td class="good"><b>Succeeded</b>, lock released; the next slot runs normally</td></tr>
         </tbody>
       </table>
     </div>
@@ -408,7 +419,7 @@ $mutex->synchronized("import:customer:{$id}", 120, fn (Lock $lock) => $importer-
     <div class="ladder two">
       <div class="rung r1">
         <h4>Laravel as it ships</h4>
-        <p>Fine with a shared cache and tasks that finish well before their next run. Queued jobs with <code>WithoutOverlapping</code> too, if <code>expireAfter</code> covers the slowest run.</p>
+        <p>Fine with a shared cache and tasks that finish well before their next run. Queued jobs too: <code>--timeout</code> below <code>retry_after</code> stops a slow job instead of running it twice.</p>
         <div class="cost">cost: nothing</div>
       </div>
       <div class="rung r3">
@@ -418,7 +429,7 @@ $mutex->synchronized("import:customer:{$id}", 120, fn (Lock $lock) => $importer-
       </div>
     </div>
     <h3 class="subhead">Where I'd push back</h3>
-    <p class="lead">An adapter pays off when a swap is likely, several implementations exist, or a library leaks into many places. Otherwise it's cost paid now for a maybe-later. The scheduler is the second case.</p>
+    <p class="lead">An adapter pays off when a swap is likely, several implementations exist, or a library leaks into many places. Otherwise it's cost paid now for a maybe-later. For the scheduler, none of the three holds yet: the swap is a maybe, there's one implementation, and scheduling already lives in one file.</p>
     <div class="scale">
       <div class="verdictcard y"><h3>Mutex: when it's needed</h3><ul><li>Laravel's lock is fine for most apps: don't replace it by reflex</li><li>frequent or long tasks that must not overlap: renewal is the part Laravel lacks</li><li>the cascade (a late run deleting the next lock) is second-order; the overlap is the failure</li><li>thin: Laravel's own atomic locks underneath, useful beyond the scheduler</li></ul></div>
       <div class="verdictcard m"><h3>Scheduler abstraction: only if the switch is real</h3><ul><li>paid for now, for a swap that may never come: more code, an API less expressive than Laravel's, one more layer to learn</li><li>the swap is free only within what both engines share; to use what one does better, the adapter (and often the contract) changes</li><li>the swap is already cheap without it: definitions live in <code>routes/console.php</code>, the work in Commands and Jobs</li><li><code>Task</code> earns its place through the lock, not the plain class: crunz alone could run <code>php artisan feed:import</code></li><li>pays off when modules register their own tasks, tasks are defined at runtime (per tenant), or the switch is decided</li></ul></div>

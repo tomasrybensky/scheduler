@@ -4,7 +4,6 @@ namespace App\Tasks;
 
 use App\Scheduling\Task;
 use App\Scheduling\TaskContext;
-use App\Scheduling\TaskRegistry;
 use DateTimeZone;
 use Illuminate\Support\Facades\DB;
 use Psr\Clock\ClockInterface;
@@ -19,10 +18,7 @@ final class Heartbeat implements Task
 
     public const CRON = '*/15 * * * *';
 
-    public function __construct(
-        private readonly TaskRegistry $registry,
-        private readonly ClockInterface $clock,
-    ) {}
+    public function __construct(private readonly ClockInterface $clock) {}
 
     public function run(TaskContext $context): void
     {
@@ -30,7 +26,7 @@ final class Heartbeat implements Task
 
         DB::table('heartbeats')->insert([
             'host' => (string) gethostname(),
-            'slot' => $this->registry->get($context->taskId())->dueTimeAt($now)->setTimezone(new DateTimeZone('UTC')),
+            'slot' => ($context->scheduledFor() ?? $now)->setTimezone(new DateTimeZone('UTC')),   // a manual run records when it ran
             'created_at' => $now,
         ]);
     }
