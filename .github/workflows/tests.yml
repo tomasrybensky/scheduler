@@ -27,9 +27,18 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
 
     env:
-      # Runs the Mutex contract suite against PostgreSQL too (the demo's lock store).
+      # Runs the Mutex contract suite against PostgreSQL too (the redis service covers the Redis cases).
       LOCK_TEST_PGSQL_DATABASE: lock_test
       LOCK_TEST_PGSQL_USER: postgres
       LOCK_TEST_PGSQL_PASSWORD: postgres
@@ -45,7 +54,7 @@ jobs:
         with:
           php-version: '8.5'
           tools: composer:v2
-          extensions: pdo_pgsql
+          extensions: pdo_pgsql, redis
           coverage: none
 
       - name: Setup Node

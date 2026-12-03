@@ -29,7 +29,7 @@
         <li><span class="ck">✓</span><div><b>Typed interfaces</b><small><code>Scheduler</code>, <code>Task</code>, <code>ScheduleOptions</code> · <code>Mutex</code>, <code>Lock</code> in <code>app/Scheduling</code>, <code>app/Locking</code>; no Laravel imports (architecture test)</small></div></li>
         <li><span class="ck">✓</span><div><b>Working Laravel implementation</b><small>Laravel decides <i>when</i>; <code>TaskRunner</code> takes the locks and runs the task; adapters in the <code>…/Laravel</code> folders</small></div></li>
         <li><span class="ck">✓</span><div><b>My own mutex contract</b><small>owner-checked release and lease renewal, on Laravel's atomic locks</small></div></li>
-        <li><span class="ck">✓</span><div><b>Tests and checks</b><small>Pest, PHPStan level 7; the lock contract on SQLite and PostgreSQL in CI, MySQL and Redis locally</small></div></li>
+        <li><span class="ck">✓</span><div><b>Tests and checks</b><small>Pest, PHPStan level 7; the lock contract on SQLite, PostgreSQL and Redis in CI, MySQL locally</small></div></li>
       </ul>
     </div>
   </div>

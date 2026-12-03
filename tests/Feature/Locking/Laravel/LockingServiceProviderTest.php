@@ -45,7 +45,20 @@ it('measures the refresh throttle on Carbon time even when another clock is boun
     expect(DB::table('cache_locks')->where('key', 'lock:reports')->value('expiration'))->toBe(1_800_000_012);
 });
 
+/**
+ * Skips the test when no Redis server is reachable, like the Redis cases of the Mutex contract suite.
+ */
+function skipWithoutRedis(): void
+{
+    try {
+        Redis::connection('locks')->client()->ping();
+    } catch (Throwable) {
+        test()->markTestSkipped('Redis is not available.');
+    }
+}
+
 it('takes redis locks from the dedicated locks connection', function () {
+    skipWithoutRedis();
     $store = Cache::store('locks_redis')->getStore();
 
     expect($store)->toBeInstanceOf(RedisStore::class)
@@ -54,6 +67,7 @@ it('takes redis locks from the dedicated locks connection', function () {
 });
 
 it('keeps the locks connection on its own Redis database when REDIS_URL is set', function () {
+    skipWithoutRedis();
     putenv('REDIS_URL=redis://127.0.0.1:6379/0');
     $_ENV['REDIS_URL'] = $_SERVER['REDIS_URL'] = 'redis://127.0.0.1:6379/0';
 
