@@ -2,10 +2,10 @@
 
 namespace App\Tasks;
 
+use App\Models\HeartbeatRecord;
 use App\Scheduling\Task;
 use App\Scheduling\TaskContext;
 use DateTimeZone;
-use Illuminate\Support\Facades\DB;
 use Psr\Clock\ClockInterface;
 
 /**
@@ -24,7 +24,7 @@ final class Heartbeat implements Task
     {
         $now = $this->clock->now();
 
-        DB::table('heartbeats')->insert([
+        HeartbeatRecord::create([
             'host' => (string) gethostname(),
             'slot' => ($context->scheduledFor() ?? $now)->setTimezone(new DateTimeZone('UTC')),   // a manual run records when it ran
             'created_at' => $now,

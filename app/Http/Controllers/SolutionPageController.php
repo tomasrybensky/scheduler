@@ -2,17 +2,17 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\HeartbeatRecord;
 use App\Tasks\Heartbeat;
 use Carbon\CarbonImmutable;
 use Cron\CronExpression;
 use Illuminate\Contracts\View\View;
-use Illuminate\Support\Facades\DB;
 
 class SolutionPageController extends Controller
 {
     public function __invoke(): View
     {
-        $heartbeats = DB::table('heartbeats')
+        $heartbeats = HeartbeatRecord::query()
             ->latest('id')
             ->limit(8)
             ->get(['host', 'slot'])

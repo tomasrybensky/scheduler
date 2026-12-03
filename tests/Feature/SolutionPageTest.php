@@ -1,13 +1,12 @@
 <?php
 
+use App\Models\HeartbeatRecord;
 use App\Scheduling\TaskContext;
 use App\Tasks\Heartbeat;
-use Illuminate\Support\Carbon;
-use Illuminate\Support\Facades\DB;
 use Tests\Support\FakeClock;
 
 test('the solution page renders with the heartbeat feed', function () {
-    DB::table('heartbeats')->insert(['host' => 'web-1', 'slot' => now(), 'created_at' => now()]);
+    HeartbeatRecord::create(['host' => 'web-1', 'slot' => now()]);
 
     $this->get('/')
         ->assertOk()
@@ -23,7 +22,7 @@ test('the heartbeat records the scheduled slot it ran for', function () {
 
     (new Heartbeat($clock))->run(TaskContext::withoutLock(Heartbeat::ID, $slot));
 
-    expect(Carbon::parse(DB::table('heartbeats')->sole()->slot, 'UTC')->format('H:i'))->toBe('10:00');
+    expect(HeartbeatRecord::sole()->slot->format('H:i'))->toBe('10:00');
 });
 
 test('a manual heartbeat records when it ran', function () {
@@ -31,5 +30,8 @@ test('a manual heartbeat records when it ran', function () {
 
     (new Heartbeat($clock))->run(TaskContext::withoutLock(Heartbeat::ID));
 
-    expect(Carbon::parse(DB::table('heartbeats')->sole()->slot, 'UTC')->format('H:i'))->toBe('10:07');
+    $record = HeartbeatRecord::sole();
+
+    expect($record->slot->format('H:i'))->toBe('10:07')
+        ->and($record->created_at->format('H:i:s'))->toBe('10:07:30');
 });
