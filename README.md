@@ -7,7 +7,7 @@ Two contracts the application depends on instead of Laravel:
 
 Laravel decides *when* a task is due; my runner decides *how* it runs, under those locks.
 
-**Solution page: LIVE_URL.** The problem, the design, the trade-offs and the proof are there.
+**Solution page: https://scheduler-production-m5ponk.laravel.cloud** The problem, the design, the trade-offs and the proof are there.
 
 ## Where to look
 
