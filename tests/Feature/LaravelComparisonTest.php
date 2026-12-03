@@ -2,7 +2,6 @@
 
 use App\Locking\Laravel\CacheLockMutex;
 use App\Locking\Laravel\CarbonClock;
-use App\Locking\Laravel\Scheduling\OwnedEventMutex;
 use App\Locking\Lock;
 use Illuminate\Cache\ArrayStore;
 use Illuminate\Cache\Repository;
@@ -16,10 +15,8 @@ use Illuminate\Support\Facades\Cache;
 
 /**
  * The claims on the solution page, asserted against the real classes on the real lock store:
- *
- *  - level 0: Laravel's scheduler mutex as it ships (CacheEventMutex, behind withoutOverlapping());
- *  - level 1: my Mutex bound into Laravel's scheduler (OwnedEventMutex), one instance per process;
- *  - level 2: my Mutex as my runner uses it.
+ * Laravel's scheduler mutex as it ships (CacheEventMutex, behind withoutOverlapping()) next to
+ * my Mutex as my runner uses it.
  *
  * Time moves on Carbon, which every side reads, instead of sleeping.
  */
@@ -33,15 +30,9 @@ function lockStore(): LockProvider
     return $store;
 }
 
-function levelTwoMutex(): CacheLockMutex
+function myMutex(): CacheLockMutex
 {
     return new CacheLockMutex(lockStore(), new CarbonClock);
-}
-
-/** What one schedule:run process gets when my Mutex is bound (level 1). */
-function levelOneProcess(): OwnedEventMutex
-{
-    return new OwnedEventMutex(levelTwoMutex(), lockStore());
 }
 
 function laravelEventMutex(): CacheEventMutex
@@ -57,7 +48,7 @@ function scheduledEvent(string $name, ?int $leaseSeconds): Event
     $event = (new Event(laravelEventMutex(), 'reports:daily'))->withoutOverlapping()->createMutexNameUsing($name);
 
     if ($leaseSeconds !== null) {
-        // withoutOverlapping() takes minutes; both mutexes compute expiresAt * 60, so this is 3 s on the same code path
+        // withoutOverlapping() takes minutes; CacheEventMutex computes expiresAt * 60, so this is 3 s on the same code path
         $event->expiresAt = $leaseSeconds / 60;
     }
 
@@ -70,8 +61,8 @@ function passSeconds(int $seconds): void
 }
 
 describe('the stolen lock: A outlives its 3 s lease, B takes over, A finishes, C is due', function () {
-    it('level 0: A deletes B\'s lock, so C runs next to B', function () {
-        $event = scheduledEvent('level0', 3);
+    it('Laravel: A deletes B\'s lock, so C runs next to B', function () {
+        $event = scheduledEvent('laravel', 3);
         $mutex = laravelEventMutex();
 
         expect($mutex->create($event))->toBeTrue();     // A
@@ -83,36 +74,23 @@ describe('the stolen lock: A outlives its 3 s lease, B takes over, A finishes, C
         expect($mutex->create($event))->toBeTrue();     // C runs next to B
     });
 
-    it('level 1: A releases through its own handle, B keeps the lock, C is skipped', function () {
-        $event = scheduledEvent('level1', 3);
-        [$a, $b, $c] = [levelOneProcess(), levelOneProcess(), levelOneProcess()];
+    it('my runner: A\'s release returns false, B keeps the lock, C gets null', function () {
+        $mutex = myMutex();
 
-        expect($a->create($event))->toBeTrue();
+        $a = $mutex->acquire('mine', 3);
         passSeconds(4);
-        expect($b->create($event))->toBeTrue();
-
-        $a->forget($event);
-
-        expect($c->create($event))->toBeFalse();
-    });
-
-    it('level 2: A\'s release returns false, B keeps the lock, C gets null', function () {
-        $mutex = levelTwoMutex();
-
-        $a = $mutex->acquire('level2', 3);
-        passSeconds(4);
-        $b = $mutex->acquire('level2', 3);
+        $b = $mutex->acquire('mine', 3);
 
         expect($a)->toBeInstanceOf(Lock::class)
             ->and($b)->toBeInstanceOf(Lock::class)
             ->and($a?->release())->toBeFalse()
-            ->and($mutex->acquire('level2', 3))->toBeNull();
+            ->and($mutex->acquire('mine', 3))->toBeNull();
     });
 });
 
 describe('the crashed task: A dies holding the lock, B is due 4 s later', function () {
-    it('level 0: B is blocked by the 24 h default lease', function () {
-        $event = scheduledEvent('crash0', null);
+    it('Laravel: B is blocked by the 24 h default lease', function () {
+        $event = scheduledEvent('crash-laravel', null);
         $mutex = laravelEventMutex();
 
         $mutex->create($event);                          // A, then nobody releases
@@ -121,22 +99,13 @@ describe('the crashed task: A dies holding the lock, B is due 4 s later', functi
         expect($mutex->create($event))->toBeFalse();
     });
 
-    it('level 1: B is blocked too, because the binding cannot renew a shorter lease', function () {
-        $event = scheduledEvent('crash1', null);
+    it('my runner: B runs after one short lease', function () {
+        $mutex = myMutex();
 
-        levelOneProcess()->create($event);
+        $mutex->acquire('crash-mine', 3);
         passSeconds(4);
 
-        expect(levelOneProcess()->create($event))->toBeFalse();
-    });
-
-    it('level 2: B runs after one short lease', function () {
-        $mutex = levelTwoMutex();
-
-        $mutex->acquire('crash2', 3);
-        passSeconds(4);
-
-        expect($mutex->acquire('crash2', 3))->toBeInstanceOf(Lock::class);
+        expect($mutex->acquire('crash-mine', 3))->toBeInstanceOf(Lock::class);
     });
 });
 

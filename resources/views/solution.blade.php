@@ -17,7 +17,7 @@
     <div>
       <span class="pill live">Take-home task · PHP developer · Emorfiq</span>
       <h1 style="margin-top:16px">Scheduler &amp; Mutex: scheduling in Laravel <em>without being tied to it</em>.</h1>
-      <p>My solution to the brief: interfaces for a scheduler you can switch from Laravel to crunz, and my own mutex contract, with a working implementation on Laravel. My view: Laravel's lock is fine for most apps; where it fails (frequent tasks that must not overlap) I fix it at two levels. The lock is the valuable part; the Scheduler abstraction is worth it only if the move to crunz is real.</p>
+      <p>My solution to the brief: interfaces for a scheduler you can switch from Laravel to crunz, and my own mutex contract, with a working implementation on Laravel. My view: Laravel's lock is fine for most apps; it fails for frequent or long tasks that must not overlap, because it can't renew a lease. Renewal plus release by owner is the valuable part; the Scheduler abstraction is worth it only if the move to crunz is real.</p>
       <div class="meta">Tomáš Rybenský · December 2026 · PHP 8.3+, Laravel 13, PostgreSQL</div>
       <a class="btn go" href="#brief">How I read the brief ↓</a>
       <a class="btn ghost" href="#behaviour">See it side by side</a>
@@ -28,7 +28,7 @@
       <ul>
         <li><span class="ck">✓</span><div><b>Typed interfaces</b><small><code>Scheduler</code>, <code>Task</code>, <code>ScheduleOptions</code> · <code>Mutex</code>, <code>Lock</code> in <code>app/Scheduling</code>, <code>app/Locking</code>; no Laravel imports (architecture test)</small></div></li>
         <li><span class="ck">✓</span><div><b>Working Laravel implementation</b><small>Laravel decides <i>when</i>; <code>TaskRunner</code> takes the locks and runs the task; adapters in the <code>…/Laravel</code> folders</small></div></li>
-        <li><span class="ck">✓</span><div><b>My own mutex contract</b><small>owner-checked release, lease renewal; also bound into Laravel's own scheduler</small></div></li>
+        <li><span class="ck">✓</span><div><b>My own mutex contract</b><small>owner-checked release and lease renewal, on Laravel's atomic locks</small></div></li>
         <li><span class="ck">✓</span><div><b>Tests and checks</b><small>Pest, PHPStan level 7; the lock contract on SQLite and PostgreSQL in CI, MySQL and Redis locally</small></div></li>
       </ul>
     </div>
@@ -90,8 +90,8 @@
     <div class="callout positive" style="margin-top:14px">
       <div class="ic">📬</div>
       <div>
-        <h4>Scheduled work dispatched to a queue: Laravel already releases by owner</h4>
-        <p>With <code>Schedule::job(…)</code> the scheduler's lock only guards the dispatch. <code>WithoutOverlapping</code> takes the lock <b>in the worker</b> and releases it through the same lock object; <code>ShouldBeUnique</code> stores the owner on the job. A late finish can't delete the next run's lock.</p>
+        <h4>Scheduled work dispatched to a queue: Laravel releases by owner there</h4>
+        <p>With <code>Schedule::job(…)</code> the scheduler's lock only guards the dispatch. <code>WithoutOverlapping</code> takes the lock <b>in the worker</b> and releases it through the same lock object; <code>ShouldBeUnique</code> stores the owner on the job. So a late finish can't delete the next run's lock, but a job that outlives <code>expireAfter</code> still overlaps the next one: release by owner stops the cascade, not the overlap.</p>
 <p><b>What's still missing:</b> renewal. A long <code>expireAfter</code> lets a killed worker block the job; a short one lets a slow job overlap. A renewable <code>Mutex</code> inside <code>handle()</code> fits there.</p>
       </div>
     </div>
@@ -105,7 +105,7 @@
           <div class="row"><span class="lbl" style="color:var(--b)">B</span><div class="track"><div class="bar" style="left:42%;width:58%;background:var(--b)"></div></div></div>
         </div>
         <div class="axis"><span>lock expires</span><span>A still running</span></div>
-        <p style="margin-top:8px">The lock expires, B starts next to A, and A's finish deletes B's lock (Laravel releases by key, not by owner).</p>
+        <p style="margin-top:8px">The lock expires and B starts next to A: <b>two runs at once</b>. Then A's finish deletes B's lock (release by key), so a third can join.</p>
       </div>
       <div>
         <span class="tag l">TTL too long (default: 24 h)</span>
@@ -119,7 +119,7 @@
       <div class="knob">
         <div class="slider"><span style="left:22%"></span><span style="left:76%"></span></div>
         <div class="sliderlbl"><span>◀ short TTL: overlaps</span><span><b style="color:var(--ink)">no TTL is right for a frequent, variable task</b></span><span>long TTL: stuck after a crash ▶</span></div>
-        <div class="escape"><span class="tag o">My answer</span> a short lease <b>+</b> renewed while running <b>+</b> released only by its owner removes the trade-off.</div>
+        <div class="escape"><span class="tag o">My answer</span> a short lease <b>+</b> renewed while running (no overlap) <b>+</b> released only by its owner (no cascade) removes the trade-off.</div>
       </div>
     </div>
   </div>
@@ -131,7 +131,6 @@
     <div class="eyebrow">3 · What I built</div>
     <h2>Laravel decides <span style="color:var(--lara)">when</span>. My runner decides <span style="color:var(--ours)">how</span>.</h2>
     <p class="lead">Every task runs in its own process, under two locks, in a shared store.</p>
-    <p class="levels"><b>Two ways to use my Mutex:</b> <span class="lv b">level 1</span> binds it into Laravel's own scheduler (no new API); <span class="lv o">level 2</span> is my runner below, which the brief asks for. <span class="lv l">Level 0</span> is Laravel as it ships. <a href="#tradeoffs">When to pick which</a>.</p>
 
     <div class="arch">
       <div class="lane l">
@@ -223,7 +222,7 @@ Schedule::command('feed:import')->everyFiveMinutes()
     ->onOneServer();</pre>
       </div>
       <div class="cmpcol">
-        <h4><span class="tag o">Level 2</span> a <code>Task</code>, run by my runner</h4>
+        <h4><span class="tag o">Mine</span> a <code>Task</code>, run by my runner</h4>
 <pre><span style="color:#94a3b8">// plain PHP, no Laravel types</span>
 final class ImportFeed <span class="hl">implements Task</span>
 {
@@ -294,7 +293,7 @@ php artisan scheduler:run-task reports.daily --scheduled   <span class="cm"># wh
         <p style="font-size:13px;color:var(--ink2);margin-top:8px">Without the owner, release deletes <i>whatever</i> sits under the key (<code>CacheEventMutex.php:80-85</code>). A dead process is freed only by the lease, hence the 24 h default.</p>
       </div>
       <div class="card" style="border-color:#a7f3d0">
-        <h4 style="color:#047857;margin-bottom:10px">My runner (level 2)</h4>
+        <h4 style="color:#047857;margin-bottom:10px">My runner</h4>
         <div class="proc"><span class="pbox">scheduler:run-task</span> → <span class="key" style="border-color:var(--ours)">🔒 acquire → Lock handle (owner 9f3c…)</span></div>
         <div class="proc"><span class="pbox">same process</span> runs the task, <code>refreshLock()</code> renews</div>
         <div class="proc"><span class="pbox">same process</span> → <span class="key" style="border-color:var(--ours);color:#047857">🔓 $lock->release() · only if still mine</span></div>
@@ -302,12 +301,7 @@ php artisan scheduler:run-task reports.daily --scheduled   <span class="cm"># wh
       </div>
     </div>
 
-    <h3 class="subhead">Level 1 (binding): swap it without my Scheduler</h3>
-    <p class="lead" style="font-size:15px">Laravel's scheduler takes its two mutexes from the container if they're bound (<code>Schedule.php:152-158</code>, laravel/framework v13.44.1). <code>LockingServiceProvider</code> binds <code>OwnedEventMutex</code> (<code>withoutOverlapping()</code>) and <code>LockStoreSchedulingMutex</code> (<code>onOneServer()</code>), on by default (<code>LOCK_BIND_LARAVEL_SCHEDULER</code>). Your schedule stays plain Laravel.</p>
-    <div class="g2">
-        <div class="mini"><span class="ic">✅</span><div><h4>What binding fixes</h4><p>The <b>store</b>: dedicated, and other drivers fail at boot. <b><code>onOneServer()</code></b>: fully, it only claims a minute. <b>Foreground tasks</b>: <code>create()</code> keeps the lock handle and <code>forget()</code> releases through it, in the same <code>schedule:run</code> process, so a late finish can't delete the next run's lock.</p></div></div>
-        <div class="mini"><span class="ic">⚠️</span><div><h4>What it can't fix</h4><p><b>Background tasks</b>: <code>runInBackground()</code> releases from a separate <code>schedule:finish</code> process that gets only the lock's name, so it's by key again. <b>Renewal</b>: <code>EventMutex</code> can't extend a lease, so it stays whole minutes.</p></div></div>
-    </div>
+    <p class="fine" style="margin-top:16px"><b>An alternative I tried and dropped:</b> binding my Mutex into Laravel's own scheduler (it picks up a bound <code>EventMutex</code>, <code>Schedule.php:152</code>). It only stops the cascade, a late run deleting the next run's lock; the overlap itself needs renewal, which <code>EventMutex</code> can't do. <code>onOneServer()</code> already works with a shared cache.</p>
     <h3 class="subhead">How you use it</h3>
     <div class="cmpcol">
       <h4><span class="tag o">Contract</span> <code>App\Locking\Mutex</code> + <code>Lock</code>, usable anywhere, not only in the scheduler</h4>
@@ -337,36 +331,36 @@ $mutex->synchronized("import:customer:{$id}", 120, fn (Lock $lock) => $importer-
 <section id="behaviour">
   <div class="wrap">
     <div class="eyebrow">6 · Side by side</div>
-    <h2>How each level behaves</h2>
-    <p class="lead">The same situations, run on each level. Leases are shortened to a few seconds so the examples stay readable.</p>
+    <h2>Laravel and my runner, side by side</h2>
+    <p class="lead">The same situations on both. Leases are shortened to a few seconds so the examples stay readable.</p>
 
-    <h3 class="subhead">The stolen lock</h3>
+    <h3 class="subhead">A run outlives its lease</h3>
     <div class="trace">
       <table>
-        <thead><tr><th>Step</th><th class="l">Level 0: Laravel as it ships</th><th class="b">Level 1 (binding)</th><th class="o">Level 2 (my runner)</th></tr></thead>
+        <thead><tr><th>Step</th><th class="l">Laravel <code>withoutOverlapping()</code></th><th class="o">My runner</th></tr></thead>
         <tbody>
-          <tr><td><span class="actor-tag" style="background:var(--a)">A</span> takes the lock</td><td>acquired</td><td>acquired, handle kept</td><td>acquired, owner <code>59bcdf…</code></td></tr>
-          <tr><td>A's lease runs out while A still works</td><td colspan="2" class="mid">a run longer than its lease: nothing can renew it</td><td class="mid">only if A stalls between two refreshes (a frozen query); its next <code>refreshLock()</code> then throws <code>LockLost</code> and A stops</td></tr>
-          <tr><td><span class="actor-tag" style="background:var(--b)">B</span> is due</td><td>acquired (takeover)</td><td>acquired (takeover)</td><td>acquired (takeover), owner <code>c6e40c…</code></td></tr>
-          <tr><td><span class="actor-tag" style="background:var(--a)">A</span> finishes, releases</td><td class="bad"><code>forceRelease()</code>: deleted B's lock</td><td class="good">released through A's handle: B's lock kept</td><td class="good"><code>release()</code> returned false: B's lock kept</td></tr>
-          <tr><td><span class="actor-tag" style="background:var(--c)">C</span> is due, B still runs</td><td class="bad">acquired: C runs next to B</td><td class="good">false: skipped</td><td class="good">null: skipped</td></tr>
+          <tr><td><span class="actor-tag" style="background:var(--a)">A</span> takes the lock</td><td>acquired</td><td>acquired, owner <code>59bcdf…</code></td></tr>
+          <tr><td>A's lease runs out while A still works</td><td class="mid">any run longer than its lease: nothing renews it</td><td class="mid">only if A stalls between two refreshes (a frozen query)</td></tr>
+          <tr><td><span class="actor-tag" style="background:var(--b)">B</span> is due</td><td class="bad">acquired: <b>A and B run at once</b></td><td class="bad">acquired: A and B overlap until A's next <code>refreshLock()</code> throws <code>LockLost</code> and A stops</td></tr>
+          <tr><td><span class="actor-tag" style="background:var(--a)">A</span> finishes, releases</td><td class="bad"><code>forceRelease()</code>: deleted B's lock</td><td class="good"><code>release()</code> returned false: B's lock kept</td></tr>
+          <tr><td><span class="actor-tag" style="background:var(--c)">C</span> is due, B still runs</td><td class="bad">acquired: C joins B</td><td class="good">null: skipped</td></tr>
         </tbody>
       </table>
     </div>
-    <p class="fine">Level 1 holds only for tasks in the foreground: a background task releases from <code>schedule:finish</code>, which has no handle.</p>
+    <p class="fine">The overlap is the real failure; the stolen lock only makes it worse. Laravel reaches it with any slow run, my runner only when a task stops renewing, and then it stops the task.</p>
 
     <h3 class="subhead">The crashed task</h3>
     <div class="trace">
       <table>
-        <thead><tr><th>Step</th><th class="l">Level 0</th><th class="b">Level 1 (binding)</th><th class="o">Level 2 (my runner)</th></tr></thead>
+        <thead><tr><th>Step</th><th class="l">Laravel</th><th class="o">My runner</th></tr></thead>
         <tbody>
-          <tr><td><span class="actor-tag" style="background:var(--a)">A</span> takes the lock</td><td>lease 24 h (the default)</td><td>lease 24 h: <code>withoutOverlapping()</code>'s minutes</td><td>lease 3 s, renewed while running</td></tr>
-          <tr><td><span class="actor-tag" style="background:var(--a)">A</span> crashes</td><td colspan="3" class="mid">nobody releases the lock</td></tr>
-          <tr><td><span class="actor-tag" style="background:var(--b)">B</span> is due 4 s later</td><td class="bad">blocked for 24 h</td><td class="bad">blocked for 24 h: no renewal</td><td class="good">acquired: back after one short lease</td></tr>
+          <tr><td><span class="actor-tag" style="background:var(--a)">A</span> takes the lock</td><td>lease 24 h (the default)</td><td>lease 3 s, renewed while running</td></tr>
+          <tr><td><span class="actor-tag" style="background:var(--a)">A</span> crashes</td><td colspan="2" class="mid">nobody releases the lock</td></tr>
+          <tr><td><span class="actor-tag" style="background:var(--b)">B</span> is due 4 s later</td><td class="bad">blocked for 24 h</td><td class="good">acquired: back after one short lease</td></tr>
         </tbody>
       </table>
     </div>
-    <p class="fine">Laravel could use a short lease too, but then the stolen lock happens: renewal is what makes a short lease safe.</p>
+    <p class="fine">Laravel could use a short lease too, but then any slow run overlaps the next one: renewal is what makes a short lease safe.</p>
 
     <h3 class="subhead">Two servers, one minute</h3>
     <div class="trace">
@@ -413,37 +407,27 @@ $mutex->synchronized("import:customer:{$id}", 120, fn (Lock $lock) => $importer-
     <div class="eyebrow">7 · Trade-offs and recommendation</div>
     <h2>My stance, and what I'd recommend</h2>
     <h3 class="subhead" style="margin-top:8px">Replace the mutex only when it's needed</h3>
-    <p class="lead" style="font-size:15px">Laravel's lock is fine for most apps. When it isn't, there are two levels of fix, and both are built here.</p>
-    <div class="ladder">
+    <div class="ladder two">
       <div class="rung r1">
-        <div class="lvl">0</div>
-        <h4>Level 0: Laravel as it ships</h4>
-        <p>Fine with a shared cache, tasks that finish before their next run, and queued jobs with <code>WithoutOverlapping</code>.</p>
+        <h4>Laravel as it ships</h4>
+        <p>Fine with a shared cache and tasks that finish well before their next run. Queued jobs with <code>WithoutOverlapping</code> too, if <code>expireAfter</code> covers the slowest run.</p>
         <div class="cost">cost: nothing</div>
       </div>
-      <div class="rung r2">
-        <div class="lvl">1</div>
-        <h4>Level 1 (binding): my Mutex in Laravel's scheduler</h4>
-        <p>Your schedule stays plain Laravel. Locks go to a checked store; foreground tasks release by owner. It can't help background tasks or renew a lease.</p>
-        <div class="cost">cost: ~140 lines on top of the Mutex</div>
-      </div>
       <div class="rung r3">
-        <div class="lvl">2</div>
-        <h4>Level 2 (my runner): Scheduler, runner and Task</h4>
-        <p>What the brief asks for: the engine can change (crunz), every task releases by owner, long tasks renew their lease.</p>
+        <h4>My runner: Scheduler, runner and Task</h4>
+        <p>For frequent or long tasks that must not overlap: a short lease renewed while running, released only by its owner, also for background tasks. It's what the brief asks for, and the engine can change.</p>
         <div class="cost">cost: a new API, Laravel extras re-exposed by hand</div>
       </div>
     </div>
-    <p class="fine">The brief asks for level 2, so it's built in full; level 1 is the lighter answer to the mutex half. <a href="#behaviour">Side by side</a> shows all three.</p>
     <h3 class="subhead">Where I'd push back</h3>
     <p class="lead">An adapter pays off when a swap is likely, several implementations exist, or a library leaks into many places. Otherwise it's cost paid now for a maybe-later. The scheduler is the second case.</p>
     <div class="scale">
-      <div class="verdictcard y"><h3>Mutex: when it's needed</h3><ul><li>Laravel's lock is fine for most apps: don't replace it by reflex</li><li>a frequent task that must not overlap, or a store you can't trust: level 1 (binding)</li><li>background tasks or long runs that need renewal: level 2 (my runner)</li><li>thin either way: Laravel's own atomic locks underneath, useful beyond the scheduler</li></ul></div>
+      <div class="verdictcard y"><h3>Mutex: when it's needed</h3><ul><li>Laravel's lock is fine for most apps: don't replace it by reflex</li><li>frequent or long tasks that must not overlap: renewal is the part Laravel lacks</li><li>the cascade (a late run deleting the next lock) is second-order; the overlap is the failure</li><li>thin: Laravel's own atomic locks underneath, useful beyond the scheduler</li></ul></div>
       <div class="verdictcard m"><h3>Scheduler abstraction: only if the switch is real</h3><ul><li>paid for now, for a swap that may never come: more code, an API less expressive than Laravel's, one more layer to learn</li><li>the swap is free only within what both engines share; to use what one does better, the adapter (and often the contract) changes</li><li>the swap is already cheap without it: definitions live in <code>routes/console.php</code>, the work in Commands and Jobs</li><li><code>Task</code> earns its place through the lock, not the plain class: crunz alone could run <code>php artisan feed:import</code></li><li>pays off when modules register their own tasks, tasks are defined at runtime (per tenant), or the switch is decided</li></ul></div>
     </div>
     <div class="recommend">
       <h3>My recommendation</h3>
-      <p>Unless the move to crunz is decided: keep Laravel's scheduler, bind my Mutex into it (level 1), and use my runner (level 2) where tasks run in the background or need renewal. If the switch is real, the full Scheduler is ready.</p>
+      <p>Keep Laravel's scheduler with a shared cache for most tasks. Use my Mutex with renewal for frequent or long tasks that must not overlap: inside the task or job, or through my runner. Take the full Scheduler abstraction only if the move to crunz is decided.</p>
     </div>
   </div>
 </section>

@@ -5,21 +5,20 @@
 - **`Scheduler`** registers tasks with any engine (Laravel today, crunz maybe later). A task is a plain class (`Task::run(TaskContext)`) that runs under my runner's locks and can renew its lease while it works; it has no Laravel types.
 - **`Mutex`** is a lock that **only its owner can release**, on a dedicated, durable store (database or Redis; anything else is refused at boot).
 
-**How I read the brief, and my stance.** The brief asks for both interfaces plus a working Laravel implementation, and for "your own mutex" because Laravel's is unreliable. I read "own mutex" as my own *contract*, implemented on Laravel's atomic locks, not a new lock algorithm. Checking where Laravel is actually unreliable showed it's narrower than it sounds, so my stance is: **replace the mutex only when it's needed**, at one of two levels, both built here:
+**How I read the brief, and my stance.** The brief asks for both interfaces plus a working Laravel implementation, and for "your own mutex" because Laravel's is unreliable. I read "own mutex" as my own *contract*, implemented on Laravel's atomic locks, not a new lock algorithm. Checking where Laravel is actually unreliable showed it's narrower than it sounds, so my stance is: **replace the mutex only when it's needed.** What Laravel lacks is lease renewal; release by owner matters second.
 
-| Level | What | Fixes | Cost |
-|---|---|---|---|
-| 0 | Laravel as it ships | Fine with a shared cache, tasks shorter than their interval, queued jobs with `WithoutOverlapping` | nothing |
-| 1 | **Bind my `Mutex` into Laravel's scheduler** (`OwnedEventMutex`, `LockStoreSchedulingMutex`) | Dedicated, checked store; `onOneServer()`; owner-checked release for foreground tasks. Not background tasks, no renewal | ~140 lines on top of the Mutex; no new scheduling API |
-| 2 | **My `Scheduler`, `TaskRunner` and `Task`** | Engine can change (crunz); every task releases by owner; long tasks renew their lease | a new API; Laravel extras re-exposed by hand |
+| Option | When | Cost |
+|---|---|---|
+| Laravel as it ships | Shared cache, tasks that finish well before their next run; queued jobs with `WithoutOverlapping` if `expireAfter` covers the slowest run | nothing |
+| **My `Scheduler`, `TaskRunner` and `Task`** | Frequent or long tasks that must not overlap: a short lease renewed while running, released only by its owner, also for background tasks. The engine can change (crunz) | a new API; Laravel extras re-exposed by hand |
 
-The brief asks for level 2, so it's built in full; level 1 is the lighter answer to the mutex half. See [Level 1 (binding)](#level-1-binding-the-mutex-inside-laravels-own-scheduler).
+I also tried binding my `Mutex` into Laravel's own scheduler and dropped it: see decision D2.
 
-**The problem, fairly stated.** Laravel's scheduler is fine for most apps: one server, or several with a shared cache, and tasks that finish well before their next run. `onOneServer()` works too. It breaks for **frequent tasks that must not overlap**, because `withoutOverlapping()` releases the lock *by key*: the scheduler never keeps the lock's owner (in the foreground it releases through a new lock object; in the background a separate `schedule:finish` process releases it). That leaves no right TTL. A short one lets a slow run outlive its lock, and its late finish deletes the next run's lock. A long one (the 24 h default) means one crash blocks the task for a day. My runner acquires and releases in the same process through an owner-checked handle, and long tasks renew their lease, so a short lease is safe.
+**The problem, fairly stated.** Laravel's scheduler is fine for most apps: one server, or several with a shared cache, and tasks that finish well before their next run. `onOneServer()` works too. It breaks for **frequent tasks that must not overlap**, because `withoutOverlapping()` releases the lock *by key*: the scheduler never keeps the lock's owner (in the foreground it releases through a new lock object; in the background a separate `schedule:finish` process releases it). That leaves no right TTL. A short one lets a slow run outlive its lock, so the next run starts next to it (**the overlap is the real failure**), and then its late finish deletes the next run's lock (the cascade). A long one (the 24 h default) means one crash blocks the task for a day. My runner acquires and releases in the same process through an owner-checked handle, and long tasks renew their lease, so a short lease is safe.
 
 The idea in one sentence: **Laravel only decides *when* a task is due; my runner decides *how* it runs**. It takes the locks, runs the task and releases the locks. That makes the locking correct, and it means switching to crunz changes only the "when" part, for features both engines support (the crunz adapter is designed, not built).
 
-**Solution page:** LIVE_URL. A visual walk-through of the brief, the design, the trade-offs, and the proof: the same lock scenarios run against Laravel's own classes, level 1 and level 2. See [Solution page](#solution-page).
+**Solution page:** LIVE_URL. A visual walk-through of the brief, the design, the trade-offs, and the proof: the same lock scenarios on Laravel's own classes and on my runner. See [Solution page](#solution-page).
 
 ---
 
@@ -148,20 +147,6 @@ php artisan scheduler:run-task reports.daily
 
 A manual run never claims the one-server slot. Otherwise it would be refused because "this minute's slot already ran". Running a `CommandTarget`'s command directly (`php artisan backup:run`) bypasses the locks. If a task must never run twice whatever starts it, put `$mutex->synchronized(...)` inside the task itself.
 
-### Level 1 (binding): the Mutex inside Laravel's own scheduler
-
-Laravel's `Schedule` takes its two mutexes from the container if they're bound (`Schedule.php:152-158`, laravel/framework v13.44.1). `LockingServiceProvider` binds both when `locking.bind_laravel_scheduler` is on (`LOCK_BIND_LARAVEL_SCHEDULER`, default `true`), so plain Laravel schedule entries use my lock store:
-
-```php
-Schedule::command('reports:daily')->everyFiveMinutes()->withoutOverlapping(10)->onOneServer();
-```
-
-- **`LockStoreSchedulingMutex`** (`onOneServer()`): claims event + minute in my lock store, held an hour, never released. Nothing is lost, because a claim needs no owner.
-- **`OwnedEventMutex`** (`withoutOverlapping()`): `create()` keeps the `Lock` handle per event, and `forget()` releases through it. In the foreground that happens in the same `schedule:run` process, so a run whose lease expired can't delete the next run's lock.
-- **Limits:** with `runInBackground()` the release happens in `schedule:finish`, a separate process that gets only the mutex name (`CommandBuilder.php:52`), so `forget()` falls back to Laravel's release by key. `EventMutex` can't extend a lease either, so the TTL stays `withoutOverlapping()`'s whole minutes. Both are why level 2 exists.
-
-Tasks registered through my `Scheduler` don't need the binding: my runner takes their locks itself.
-
 ---
 
 ## Design
@@ -250,7 +235,7 @@ Each of these was a real choice. The alternatives are in the right-hand column.
 |---|---|---|---|
 | D0 | Deployment assumption | Several hosts sharing one **durable** lock store | Single host (then `flock` is enough, but it breaks silently on scaling or rolling deploys); Redis required (infrastructure you may not have) |
 | D1 | Scheduler shape | Definitions as data: one `schedule(id, cron, Target, options)` method | A fluent proxy mirroring Laravel (large surface every adapter must implement, copies Laravel's design); a custom engine (rewrites cron, timezones and DST, against the brief) |
-| D2 | Where locking lives | In my `TaskRunner`, in the `run-task` process | Bridging my mutex into Laravel's `EventMutex`: **built too, as level 1 (binding).** Keeping the handle per event gives ownership for foreground tasks, but with `runInBackground()` the release happens in another process (`schedule:finish`) that has no handle, and there's no renewal |
+| D2 | Where locking lives | In my `TaskRunner`, in the `run-task` process | Binding my mutex into Laravel's scheduler (it uses a bound `EventMutex`/`SchedulingMutex`, `Schedule.php:152-158`): **built, then dropped.** Keeping the handle per event gives release by owner, but only for foreground tasks (with `runInBackground()` the release happens in `schedule:finish`, which has no handle), and it can't renew a lease. Release by owner only stops the cascade; the overlap needs renewal. `onOneServer()` already works with a shared cache |
 | D3 | Mutex API | `acquire(): ?Lock` with owner-checked `refresh()` / `release()`, plus `synchronized()` | Boolean `acquire(key)` / `release(key)` (anyone can release any key, which is Laravel's flaw); callback-only (no lease renewal) |
 | D4 | Lock stores | Database (default) and Redis, both through Laravel's atomic locks | Native DB locks (`GET_LOCK`, advisory: hold a connection for the whole job, break with poolers, no SQLite); `flock` (one machine only) |
 | D5 | What runs | `TaskTarget` (class of `Task`, resolved when due) and `CommandTarget` (argv, no shell) | A command string (escaping and injection); closures (no stable identity, can't run in another process without serialization); a `Task` instance (would cross a process boundary and be built every minute) |
@@ -338,9 +323,9 @@ I built what the brief asks for, and kept the contracts small. The abstraction s
 
 An adapter pays off when a swap is likely, several implementations exist, or a library leaks into many places. Otherwise it's cost paid now for a maybe-later. The scheduler is the second case.
 
-**The `Mutex`: when it's needed.** Laravel's scheduler lock is fine for most apps. When a frequent task must not overlap, or the store can't be trusted, bind it into Laravel's scheduler (level 1); when tasks run in the background or need renewal, use my runner (level 2). It's useful beyond the scheduler too. That's the consistent bottom line: the scheduling abstraction is the weak part; the lock (the `Mutex`, renewal, release by owner) is what's worth having.
+**The `Mutex`: when it's needed.** Laravel's scheduler lock is fine for most apps. What it adds is renewal, for frequent or long tasks that must not overlap; release by owner keeps that safe. It's useful beyond the scheduler too. That's the consistent bottom line: the scheduling abstraction is the weak part; the lock (the `Mutex`, renewal, release by owner) is what's worth having.
 
-**My recommendation, unless the move to crunz (or off Laravel) is real:** use Laravel's scheduler directly in `routes/console.php`, keep task logic in plain classes, and bind my `Mutex` into Laravel's scheduler (or use `synchronized()` inside the task). You keep every Laravel feature, queues included, and still fix the unreliable lock. The `Scheduler` abstraction pays off when several modules register their own tasks, when tasks are defined at runtime (from the database, per tenant), or when the engine really is going to change.
+**My recommendation, unless the move to crunz (or off Laravel) is real:** use Laravel's scheduler directly in `routes/console.php`, keep task logic in plain classes, and use my `Mutex` with renewal inside the tasks that must not overlap (or run those through my runner). You keep every Laravel feature, queues included, and still fix the unreliable lock. The `Scheduler` abstraction pays off when several modules register their own tasks, when tasks are defined at runtime (from the database, per tenant), or when the engine really is going to change.
 
 ---
 
@@ -362,13 +347,13 @@ composer test                  # Pint check + PHPStan (level 7) + tests
 ```
 
 - **`tests/Feature/Locking/MutexContractTest.php`:** one contract suite, run against the in-memory double, `CacheLockMutex` on the `locks` store (SQLite) and on `locks_redis`. It also runs on PostgreSQL with `LOCK_TEST_PGSQL_DATABASE=test php artisan test tests/Feature/Locking` (CI does this, with a `postgres` service) and on MySQL with `LOCK_TEST_MYSQL_DATABASE=test` (optional `_HOST`, `_PORT`, `_USER`, `_PASSWORD` for both), using a temporary table and a runtime cache store only. It covers takeover after expiry, owner-only refresh and release, `LockLost`, lease renewal (including a repeated refresh on MySQL), `synchronized()`, and argument validation. Laravel's locks read time through Carbon, so the cache entries move Carbon test time. The Redis cases use database 15 and are **skipped when Redis isn't reachable** (or when the connection isn't on database 15, so a misconfiguration can never flush real data).
-- **`tests/Feature/Locking/Laravel/*`:** the adapter's own behaviour (the refresh throttle, a real refresh after more than a second, the conservative `expiresAt()`, refusing non-durable stores) and the provider's wiring (`LOCK_STORE`, the whitelist, the dedicated Redis connection). `Scheduling/*` covers level 1 (binding): once bound, Laravel's scheduler uses it; across separate per-process instances a late `forget()` can't delete the next run's lock; a process without the handle falls back to release by key; `onOneServer()` claims a minute once.
+- **`tests/Feature/Locking/Laravel/*`:** the adapter's own behaviour (the refresh throttle, a real refresh after more than a second, the conservative `expiresAt()`, refusing non-durable stores) and the provider's wiring (`LOCK_STORE`, the whitelist, the dedicated Redis connection).
 - **`tests/Unit/Scheduling/*`:** framework-free unit tests:
   - value-object validation, and due-time and slot computation across timezones;
   - the runner: overlap, slot, manual vs scheduled runs, store down → `Failed`, release failure, unresolvable task, missing program, command exit codes.
 - **`tests/Feature/Scheduling/Laravel/*`:** the adapter registers background events with the right cron and timezone, and `scheduler:run-task` returns the right exit codes and applies the slot lock only to scheduled runs.
 - **`tests/Unit/ArchitectureTest.php`:** the core may not use `Illuminate`, and the value objects stay final and readonly.
-- **`tests/Feature/LaravelComparisonTest.php`:** the solution page's claims, against Laravel's own classes on the real lock store. Stolen lock: Laravel's `CacheEventMutex` deletes the next run's lock and lets a third run in; level 1 (`OwnedEventMutex`, one instance per process) and level 2 keep it. Crashed task: levels 0 and 1 stay blocked on the 24 h lease; level 2 recovers after one short lease. `onOneServer()`: once with a shared store, on every host with a per-host store. Carbon time instead of sleeping.
+- **`tests/Feature/LaravelComparisonTest.php`:** the solution page's claims, against Laravel's own classes on the real lock store. A run outlives its lease: Laravel's `CacheEventMutex` deletes the next run's lock and lets a third run in; my `Mutex` keeps it. Crashed task: Laravel stays blocked on the 24 h lease; my runner recovers after one short lease. `onOneServer()`: once with a shared store, on every host with a per-host store. Carbon time instead of sleeping.
 
 ---
 
