@@ -1,10 +1,6 @@
 <?php
 
-use App\Scheduling\ScheduledTask;
-use App\Scheduling\ScheduleOptions;
 use App\Scheduling\TaskContext;
-use App\Scheduling\TaskRegistry;
-use App\Scheduling\TaskTarget;
 use App\Tasks\Heartbeat;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -21,12 +17,19 @@ test('the solution page renders with the heartbeat feed', function () {
         ->assertSee('web-1');
 });
 
-test('the heartbeat records its run with the scheduled slot', function () {
-    $registry = new TaskRegistry;
-    $registry->add(new ScheduledTask(Heartbeat::ID, Heartbeat::CRON, new TaskTarget(Heartbeat::class), new ScheduleOptions, new DateTimeZone('UTC')));
+test('the heartbeat records the scheduled slot it ran for', function () {
+    $clock = new FakeClock(new DateTimeImmutable('2026-12-02 10:07:30', new DateTimeZone('UTC')));
+    $slot = new DateTimeImmutable('2026-12-02 11:00:00', new DateTimeZone('Europe/Prague'));
+
+    (new Heartbeat($clock))->run(TaskContext::withoutLock(Heartbeat::ID, $slot));
+
+    expect(Carbon::parse(DB::table('heartbeats')->sole()->slot, 'UTC')->format('H:i'))->toBe('10:00');
+});
+
+test('a manual heartbeat records when it ran', function () {
     $clock = new FakeClock(new DateTimeImmutable('2026-12-02 10:07:30', new DateTimeZone('UTC')));
 
-    (new Heartbeat($registry, $clock))->run(TaskContext::withoutLock(Heartbeat::ID));
+    (new Heartbeat($clock))->run(TaskContext::withoutLock(Heartbeat::ID));
 
-    expect(Carbon::parse(DB::table('heartbeats')->sole()->slot)->format('H:i'))->toBe('10:00');
+    expect(Carbon::parse(DB::table('heartbeats')->sole()->slot, 'UTC')->format('H:i'))->toBe('10:07');
 });

@@ -77,7 +77,7 @@ final class TaskRunner
         }
 
         try {
-            return $this->execute($task, $lock);
+            return $this->execute($task, $lock, $slot);
         } finally {
             $this->release($lock, $context);
         }
@@ -90,13 +90,13 @@ final class TaskRunner
         return $this->mutex->acquire($slotKey, self::SLOT_LOCK_TTL_SECONDS) !== null;
     }
 
-    private function execute(ScheduledTask $task, ?Lock $lock): TaskResult
+    private function execute(ScheduledTask $task, ?Lock $lock, ?\DateTimeImmutable $slot): TaskResult
     {
         $context = ['task' => $task->id];
 
         try {
             match (true) {
-                $task->target instanceof TaskTarget => $this->runTask($task, $task->target, $lock),
+                $task->target instanceof TaskTarget => $this->runTask($task, $task->target, $lock, $slot),
                 $task->target instanceof CommandTarget => $this->runCommand($task->target),
                 default => throw new RuntimeException('Unsupported target ['.$task->target::class.'].'),
             };
@@ -111,12 +111,12 @@ final class TaskRunner
         return TaskResult::Succeeded;
     }
 
-    private function runTask(ScheduledTask $task, TaskTarget $target, ?Lock $lock): void
+    private function runTask(ScheduledTask $task, TaskTarget $target, ?Lock $lock, ?\DateTimeImmutable $slot): void
     {
         /** @var Task $instance */
         $instance = $this->container->get($target->taskClass);
 
-        $instance->run(new TaskContext($task->id, $lock, $task->options->lockTtlSeconds));
+        $instance->run(new TaskContext($task->id, $lock, $task->options->lockTtlSeconds, $slot));
     }
 
     /**

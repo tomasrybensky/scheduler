@@ -94,6 +94,18 @@ it('skips a scheduled run whose slot another host already took', function () {
         ->and(RecordingTask::$runs)->toBe(0);
 });
 
+it('tells the task which scheduled slot it runs for', function () {
+    runnerWith($this)->runScheduled('demo');
+
+    expect(RecordingTask::$lastContext?->scheduledFor()?->format('Y-m-d H:i e'))->toBe('2026-12-01 03:00 Europe/Prague');
+});
+
+it('gives a manual run no scheduled slot', function () {
+    runnerWith($this)->runManually('demo');
+
+    expect(RecordingTask::$lastContext?->scheduledFor())->toBeNull();
+});
+
 it('skips the same slot again after the first run finished', function () {
     $runner = runnerWith($this, cron: '* * * * *');
 
