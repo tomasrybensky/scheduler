@@ -262,6 +262,7 @@ section.summary{padding:28px 0 22px;background:#fff}
 .recommend{margin-top:20px;border-radius:16px;padding:20px 22px;background:var(--ink);color:#e2e8f0}
 .recommend h3{color:#6ee7b7;font-size:18px;margin-bottom:6px}
 .recommend p{font-size:15px}
+.recommend code{background:#1e293b;color:#e2e8f0}
 html{scroll-behavior:smooth}
 section[id]{scroll-margin-top:10px}
 
