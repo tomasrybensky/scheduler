@@ -8,7 +8,7 @@ use Cron\CronExpression;
 use Illuminate\Contracts\View\View;
 use Illuminate\Support\Facades\DB;
 
-class SolutionPageController
+class SolutionPageController extends Controller
 {
     public function __invoke(): View
     {
