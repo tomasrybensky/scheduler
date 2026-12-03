@@ -59,6 +59,7 @@ $mutex->synchronized("import:customer:{$id}", 120, fn (Lock $lock) => $importer-
 - "Own mutex" means my own contract, implemented on Laravel's atomic locks.
 - "Crony/joby" means scheduled tasks, not queue jobs.
 - Laravel 13, the current version.
+- The core uses `dragonmantank/cron-expression` to parse cron. It's a small library with no I/O that both Laravel and crunz depend on, so it doesn't tie the core to either engine.
 
 ## Questions
 
