@@ -296,7 +296,7 @@ php artisan scheduler:run-task reports.daily --scheduled   <span class="cm"># wh
       <div class="ic">⏱️</div>
       <div>
         <h4>A short lease is not a silver bullet</h4>
-        <p>Renewal is done by the task: it calls <code>refreshLock()</code> between chunks of work. Nothing renews the lease while a single step runs. That's deliberate: a timer signal is delayed during blocking I/O, and a separate process would keep a hung task's lock alive. So size the lease to the <b>longest gap between refreshes</b>, not the whole run (e.g. 60 s for batches of about 10 s), and above any single step that can't be split. If a step still stalls past the lease, the next run can start, and the stalled one stops at its next refresh (<code>LockLost</code>). The 3 s leases on this page are only there to keep the examples short.</p>
+        <p>Renewal is done by the task: it calls <code>refreshLock()</code> between chunks of work. Nothing renews the lease while a single step runs. That's deliberate: a timer signal is delayed during blocking I/O, and a separate process would keep a hung task's lock alive. So size the lease to the <b>longest gap between refreshes</b>, not the whole run (e.g. 60 s for batches of about 10 s), and above any single step that can't be split. If a step still stalls past the lease, the next run can start, and the stalled one stops at its next refresh (<code>LockLost</code>).</p>
       </div>
     </div>
     <p class="fine" style="margin-top:16px"><b>An alternative I tried and dropped:</b> binding my Mutex into Laravel's own scheduler (it picks up a bound <code>EventMutex</code>, <code>Schedule.php:152</code>). It only stops the cascade, a late run deleting the next run's lock; the overlap itself needs renewal, which <code>EventMutex</code> can't do. <code>onOneServer()</code> already works with a shared cache.</p>
@@ -330,7 +330,7 @@ $mutex->synchronized("import:customer:{$id}", 120, fn (Lock $lock) => $importer-
   <div class="wrap">
     <div class="eyebrow">6 · Side by side</div>
     <h2>Laravel and my runner, side by side</h2>
-    <p class="lead">The same situations on both. Leases are shortened to a few seconds so the examples stay readable.</p>
+    <p class="lead">The same situations on both, for a task that runs every 5 minutes. My runner uses a 60 s lease, renewed after each batch.</p>
 
     <h3 class="subhead">A run outlives its lease</h3>
     <div class="trace">
@@ -352,9 +352,9 @@ $mutex->synchronized("import:customer:{$id}", 120, fn (Lock $lock) => $importer-
       <table>
         <thead><tr><th>Step</th><th class="l">Laravel</th><th class="o">My runner</th></tr></thead>
         <tbody>
-          <tr><td><span class="actor-tag" style="background:var(--a)">A</span> takes the lock</td><td>lease 24 h (the default)</td><td>lease 3 s, renewed while running</td></tr>
+          <tr><td><span class="actor-tag" style="background:var(--a)">A</span> takes the lock</td><td>lease 24 h (the default)</td><td>lease 60 s, renewed after each batch</td></tr>
           <tr><td><span class="actor-tag" style="background:var(--a)">A</span> crashes</td><td colspan="2" class="mid">nobody releases the lock</td></tr>
-          <tr><td><span class="actor-tag" style="background:var(--b)">B</span> is due 4 s later</td><td class="bad">blocked for 24 h</td><td class="good">acquired: back after one short lease</td></tr>
+          <tr><td><span class="actor-tag" style="background:var(--b)">B</span> is due 5 min later</td><td class="bad">blocked for 24 h: 288 runs skipped</td><td class="good">acquired: the lease ended 60 s after the crash</td></tr>
         </tbody>
       </table>
     </div>
@@ -376,8 +376,8 @@ $mutex->synchronized("import:customer:{$id}", 120, fn (Lock $lock) => $importer-
     <div class="trace">
       <table>
         <tbody>
-          <tr><td><span class="actor-tag" style="background:var(--a)">1</span> run 1</td><td>10 s of work on a 3 s lease, <code>refreshLock()</code> every second · lease renewed 10× · <b>Succeeded</b>, lock released</td></tr>
-          <tr><td><span class="actor-tag" style="background:var(--b)">2</span> run 2, 2 s later</td><td class="good"><i>Skipped: the previous run is still in progress</i></td></tr>
+          <tr><td><span class="actor-tag" style="background:var(--a)">1</span> run 1</td><td>12 min of work on a 60 s lease, <code>refreshLock()</code> after each batch (about 10 s) · <b>Succeeded</b>, lock released</td></tr>
+          <tr><td><span class="actor-tag" style="background:var(--b)">2</span> run 2, due 5 min later</td><td class="good"><i>Skipped: the previous run is still in progress</i></td></tr>
         </tbody>
       </table>
     </div>
