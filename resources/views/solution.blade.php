@@ -4,9 +4,9 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="csrf-token" content="{{ csrf_token() }}">
-    <title>Scheduler &amp; Mutex: take-home solution</title>
+    <title>Scheduler &amp; Mutex for Laravel</title>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-    <meta name="description" content="Take-home solution: Scheduler and Mutex interfaces that don't tie the app to Laravel, with a working Laravel implementation, proven against Laravel's own classes.">
+    <meta name="description" content="Scheduler and Mutex interfaces that don't tie the app to Laravel, with a working Laravel implementation, proven against Laravel's own classes.">
     @vite(['resources/css/solution.css', 'resources/js/solution.js'])
 </head>
 <body>
@@ -15,8 +15,7 @@
 <section class="hero">
   <div class="wrap">
     <div>
-      <span class="pill live">Take-home task · PHP developer · Emorfiq</span>
-      <h1 style="margin-top:16px">Scheduler &amp; Mutex: scheduling in Laravel <em>without being tied to it</em>.</h1>
+      <h1>Scheduler &amp; Mutex: scheduling in Laravel <em>without being tied to it</em>.</h1>
       <p>My solution to the brief: interfaces for a scheduler you can switch from Laravel to crunz, and my own mutex contract, with a working implementation on Laravel. Laravel decides <i>when</i> a task is due; my runner decides <i>how</i> it runs: under a short lease that the task renews while it works, released only by its owner.</p>
       <div class="meta">Tomáš Rybenský · December 2026 · PHP 8.3+, Laravel 13, PostgreSQL</div>
       <a class="btn go" href="#brief">How I read the brief ↓</a>
@@ -83,7 +82,7 @@
     <h2>Laravel's scheduler is fine, until a long task must not overlap</h2>
 
     <div class="fair">
-      <span class="big">👍</span>
+      <svg class="logo" viewBox="0 0 24 24" role="img" aria-label="Laravel"><path fill="currentColor" d="M23.642 5.43a.364.364 0 01.014.1v5.149c0 .135-.073.26-.189.326l-4.323 2.49v4.934a.378.378 0 01-.188.326L9.93 23.949a.316.316 0 01-.066.027c-.008.002-.016.008-.024.01a.348.348 0 01-.192 0c-.011-.002-.02-.008-.03-.012-.02-.008-.042-.014-.062-.025L.533 18.755a.376.376 0 01-.189-.326V2.974c0-.033.005-.066.014-.098.003-.012.01-.02.014-.032a.369.369 0 01.023-.058c.004-.013.015-.022.023-.033l.033-.045c.012-.01.025-.018.037-.027.014-.012.027-.024.041-.034H.53L5.043.05a.375.375 0 01.375 0L9.93 2.647h.002c.015.01.027.021.04.033l.038.027c.013.014.02.03.033.045.008.011.02.021.025.033.01.02.017.038.024.058.003.011.01.021.013.032.01.031.014.064.014.098v9.652l3.76-2.164V5.527c0-.033.004-.066.013-.098.003-.01.01-.02.013-.032a.487.487 0 01.024-.059c.007-.012.018-.02.025-.033.012-.015.021-.03.033-.043.012-.012.025-.02.037-.028.014-.01.026-.023.041-.032h.001l4.513-2.598a.375.375 0 01.375 0l4.513 2.598c.016.01.027.021.042.031.012.01.025.018.036.028.013.014.022.03.034.044.008.012.019.021.024.033.011.02.018.04.024.06.006.01.012.021.015.032zm-.74 5.032V6.179l-1.578.908-2.182 1.256v4.283zm-4.51 7.75v-4.287l-2.147 1.225-6.126 3.498v4.325zM1.093 3.624v14.588l8.273 4.761v-4.325l-4.322-2.445-.002-.003H5.04c-.014-.01-.025-.021-.04-.031-.011-.01-.024-.018-.035-.027l-.001-.002c-.013-.012-.021-.025-.031-.04-.01-.011-.021-.022-.028-.036h-.002c-.008-.014-.013-.031-.02-.047-.006-.016-.014-.027-.018-.043a.49.49 0 01-.008-.057c-.002-.014-.006-.027-.006-.041V5.789l-2.18-1.257zM5.23.81L1.47 2.974l3.76 2.164 3.758-2.164zm1.956 13.505l2.182-1.256V3.624l-1.58.91-2.182 1.255v9.435zm11.581-10.95l-3.76 2.163 3.76 2.163 3.759-2.164zm-.376 4.978L16.21 7.087 14.63 6.18v4.283l2.182 1.256 1.58.908zm-8.65 9.654l5.514-3.148 2.756-1.572-3.757-2.163-4.323 2.489-3.941 2.27z"/></svg>
       <div><b>For most apps, Laravel's scheduler just works:</b> one server, or several with a shared cache, and tasks that finish well before their next run. <code>onOneServer()</code> works too (every server computes the same minute key), and locks are kept apart from cached data, so only <code>cache:clear --locks</code> removes them. And often the scheduler isn't the issue at all, because the work is queued: the scheduler only dispatches it, and the worker kills a job at <code>--timeout</code>, so a slow job can't run twice. One problem remains there: a killed worker's lock stays until it expires.</div>
     </div>
 
@@ -103,7 +102,7 @@
         <span class="tag l">TTL too long (default: 24 h)</span>
         <h3>One crash blocks the task for a day</h3>
         <div class="tl" style="margin-top:12px">
-          <div class="row"><span class="lbl">💥</span><div class="track"><div class="bar" style="left:0;width:5%;background:var(--a)"></div><div class="bar" style="left:5%;width:95%;background:repeating-linear-gradient(45deg,#fecaca 0 6px,#fee2e2 6px 12px)"></div></div></div>
+          <div class="row"><span class="lbl" style="color:var(--a)" title="crash"><svg class="hi sm" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="m3.75 13.5 10.5-11.25L12 10.5h8.25L9.75 21.75 12 13.5H3.75Z"/></svg></span><div class="track"><div class="bar" style="left:0;width:5%;background:var(--a)"></div><div class="bar" style="left:5%;width:95%;background:repeating-linear-gradient(45deg,#fecaca 0 6px,#fee2e2 6px 12px)"></div></div></div>
         </div>
         <div class="axis"><span>crash</span><span>288 runs of an every-5-min task skipped</span><span>+24 h</span></div>
         <p style="margin-top:8px">OOM, a killed container, a deploy: nothing releases the lock until the TTL, or <code>schedule:clear-cache</code> by hand.</p>
@@ -238,9 +237,9 @@ $scheduler->schedule('feed.import', '*/5 * * * *',
       </div>
     </div>
     <div class="callout" style="margin-top:20px">
-      <div class="ic">📬</div>
+      <div class="ic"><svg class="hi" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="m7.875 14.25 1.214 1.942a2.25 2.25 0 0 0 1.908 1.058h2.006c.776 0 1.497-.4 1.908-1.058l1.214-1.942M2.41 9h4.636a2.25 2.25 0 0 1 1.872 1.002l.164.246a2.25 2.25 0 0 0 1.872 1.002h2.092a2.25 2.25 0 0 0 1.872-1.002l.164-.246A2.25 2.25 0 0 1 16.954 9h4.636M2.41 9a2.25 2.25 0 0 0-.16.832V12a2.25 2.25 0 0 0 2.25 2.25h15A2.25 2.25 0 0 0 21.75 12V9.832c0-.287-.055-.57-.16-.832M2.41 9a2.25 2.25 0 0 1 .382-.632l3.285-3.832a2.25 2.25 0 0 1 1.708-.786h8.43c.657 0 1.281.287 1.709.786l3.284 3.832c.163.19.291.404.382.632M4.5 20.25h15A2.25 2.25 0 0 0 21.75 18v-2.625c0-.621-.504-1.125-1.125-1.125H3.375c-.621 0-1.125.504-1.125 1.125V18a2.25 2.25 0 0 0 2.25 2.25Z"/></svg></div>
       <div>
-        <h4>Two targets, and no queue</h4>
+        <h4>Tasks, commands and queued work</h4>
         <p><b><code>TaskTarget</code></b> is the native unit: it renews its lease and knows its <code>scheduledFor()</code>. <b><code>CommandTarget</code></b> is the bridge for existing Artisan commands and binaries, so they don't need rewriting; it gets the lease only.</p>
         <p style="margin-top:8px"><b>A <code>Task</code> isn't a queue job.</b> Laravel queues scheduled work with <code>Schedule::job()</code> (retries, <code>failed_jobs</code>, Horizon); a <code>Task</code> runs in its own process. Queueing stays out of <code>Scheduler</code> because crunz has no queue. Today a task can just dispatch a job: the slot lock gives one dispatch per slot, and the worker prevents overlap (<code>WithoutOverlapping</code>, or my <code>Mutex</code> inside the job). A <code>QueuedTask</code> marker could hand scheduled tasks to a queue; it should be built on your queue adapter, not next to it.</p>
       </div>
@@ -289,24 +288,24 @@ php artisan scheduler:run-task reports.daily --scheduled   <span class="cm"># wh
     <div class="who">
       <div class="card" style="border-color:#fecaca">
         <h4 style="color:var(--lara);margin-bottom:10px">Laravel scheduler</h4>
-        <div class="proc"><span class="pbox">schedule:run</span> → <span class="key">🔒 acquire · lock object thrown away</span></div>
-        <div class="proc"><span class="pbox">foreground</span> same process → <span class="key" style="border-color:var(--lara);color:var(--lara)">🔓 new object, forceRelease(key)</span></div>
-        <div class="proc"><span class="pbox">background</span> <code>schedule:finish</code> → <span class="key" style="border-color:var(--lara);color:var(--lara)">🔓 forceRelease(key)</span></div>
+        <div class="proc"><span class="pbox">schedule:run</span> → <span class="key"><svg class="hi xs" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M16.5 10.5V6.75a4.5 4.5 0 1 0-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 0 0 2.25-2.25v-6.75a2.25 2.25 0 0 0-2.25-2.25H6.75a2.25 2.25 0 0 0-2.25 2.25v6.75a2.25 2.25 0 0 0 2.25 2.25Z"/></svg>acquire · lock object thrown away</span></div>
+        <div class="proc"><span class="pbox">foreground</span> same process → <span class="key" style="border-color:var(--lara);color:var(--lara)"><svg class="hi xs" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M13.5 10.5V6.75a4.5 4.5 0 1 1 9 0v3.75M3.75 21.75h10.5a2.25 2.25 0 0 0 2.25-2.25v-6.75a2.25 2.25 0 0 0-2.25-2.25H3.75a2.25 2.25 0 0 0-2.25 2.25v6.75a2.25 2.25 0 0 0 2.25 2.25Z"/></svg>new object, forceRelease(key)</span></div>
+        <div class="proc"><span class="pbox">background</span> <code>schedule:finish</code> → <span class="key" style="border-color:var(--lara);color:var(--lara)"><svg class="hi xs" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M13.5 10.5V6.75a4.5 4.5 0 1 1 9 0v3.75M3.75 21.75h10.5a2.25 2.25 0 0 0 2.25-2.25v-6.75a2.25 2.25 0 0 0-2.25-2.25H3.75a2.25 2.25 0 0 0-2.25 2.25v6.75a2.25 2.25 0 0 0 2.25 2.25Z"/></svg>forceRelease(key)</span></div>
         <p style="font-size:13px;color:var(--ink2);margin-top:8px">Without the owner, release deletes <i>whatever</i> sits under the key (<code>CacheEventMutex.php:80-85</code>). A dead process is freed only by the lease, hence the 24 h default.</p>
       </div>
       <div class="card" style="border-color:#a7f3d0">
         <h4 style="color:#047857;margin-bottom:10px">My runner</h4>
-        <div class="proc"><span class="pbox">scheduler:run-task</span> → <span class="key" style="border-color:var(--ours)">🔒 acquire → Lock handle (owner 9f3c…)</span></div>
+        <div class="proc"><span class="pbox">scheduler:run-task</span> → <span class="key" style="border-color:var(--ours)"><svg class="hi xs" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M16.5 10.5V6.75a4.5 4.5 0 1 0-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 0 0 2.25-2.25v-6.75a2.25 2.25 0 0 0-2.25-2.25H6.75a2.25 2.25 0 0 0-2.25 2.25v6.75a2.25 2.25 0 0 0 2.25 2.25Z"/></svg>acquire → Lock handle (owner 9f3c…)</span></div>
         <div class="proc"><span class="pbox">same process</span> runs the task, <code>refreshLock()</code> renews</div>
-        <div class="proc"><span class="pbox">same process</span> → <span class="key" style="border-color:var(--ours);color:#047857">🔓 $lock->release() · only if still mine</span></div>
+        <div class="proc"><span class="pbox">same process</span> → <span class="key" style="border-color:var(--ours);color:#047857"><svg class="hi xs" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M13.5 10.5V6.75a4.5 4.5 0 1 1 9 0v3.75M3.75 21.75h10.5a2.25 2.25 0 0 0 2.25-2.25v-6.75a2.25 2.25 0 0 0-2.25-2.25H3.75a2.25 2.25 0 0 0-2.25 2.25v6.75a2.25 2.25 0 0 0 2.25 2.25Z"/></svg>$lock->release() · only if still mine</span></div>
         <p style="font-size:13px;color:var(--ink2);margin-top:8px">One process acquires and releases through the same handle, so a short lease is safe: a crash costs minutes, not a day. Background tasks are fine too: each task runs inside its own <code>scheduler:run-task</code> process, which takes, holds and releases its own locks; the Laravel event that spawns it has no <code>withoutOverlapping()</code>, so <code>schedule:finish</code> has nothing to release.</p>
       </div>
     </div>
 
     <div class="callout" style="margin-top:20px">
-      <div class="ic">⏱️</div>
+      <div class="ic"><svg class="hi" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M12 6v6h4.5m4.5 0a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z"/></svg></div>
       <div>
-        <h4>A short lease is not a silver bullet</h4>
+        <h4>Where renewal stops</h4>
         <p>Renewal is done by the task: it calls <code>refreshLock()</code> between chunks of work. Nothing renews the lease while a single step runs. That's deliberate: a timer signal is delayed during blocking I/O, and a separate process would keep a hung task's lock alive. So size the lease to the <b>longest gap between refreshes</b>, not the whole run (e.g. 60 s for batches of about 10 s), and above any single step that can't be split. If a step still stalls past the lease, the next run can start, and the stalled one stops at its next refresh (<code>LockLost</code>). A <code>CommandTarget</code> can't renew at all: it gets the lease only, like Laravel.</p>
       </div>
     </div>
@@ -442,6 +441,6 @@ $mutex->synchronized("import:customer:{$id}", 120, fn (Lock $lock) => $importer-
   </div>
 </section>
 
-<footer>Scheduler &amp; Mutex · a take-home task · <a href="{{ $repoUrl }}">GitHub</a> · <a href="{{ $repoUrl }}#readme">README</a></footer>
+<footer>Scheduler &amp; Mutex for Laravel · <a href="{{ $repoUrl }}">GitHub</a> · <a href="{{ $repoUrl }}#readme">README</a></footer>
 </body>
 </html>

@@ -10,7 +10,6 @@ test('the solution page renders with the heartbeat feed', function () {
 
     $this->get('/')
         ->assertOk()
-        ->assertSee('Take-home task')
         ->assertSee('The brief and how I read it')
         ->assertSee('Laravel and my runner, side by side')
         ->assertSee('web-1');
