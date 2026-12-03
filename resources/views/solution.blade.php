@@ -398,7 +398,7 @@ $mutex->synchronized("import:customer:{$id}", 120, fn (Lock $lock) => $importer-
       <h5><span class="pill live">live</span> On Laravel Cloud: the scheduler's own heartbeat task, every 15 minutes</h5>
       <div class="ticks">
         @foreach ($heartbeats as $beat)
-          <div class="tick" title="{{ $beat->host }}"><i></i>{{ \Illuminate\Support\Carbon::parse($beat->slot, 'UTC')->setTimezone(config('app.timezone'))->format('H:i') }}</div>
+          <div class="tick" title="{{ $beat->host }}"><i></i>{{ $beat->slot->setTimezone(config('app.timezone'))->format('H:i') }}</div>
         @endforeach
         <div class="tick"><i style="background:#e2e8f0"></i>{{ $nextHeartbeat->format('H:i') }} next</div>
       </div>
