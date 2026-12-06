@@ -397,6 +397,7 @@ $mutex->synchronized("import:customer:{$id}", 120, fn (Lock $lock) => $importer-
         <div class="cost">cost: a new API, Laravel extras re-exposed by hand</div>
       </div>
     </div>
+    <p class="lead" style="margin-top:20px;font-size:15px"><b>What Laravel's way does better.</b> The overlap check runs inside <code>schedule:run</code>, so a skipped run doesn't start a process. Tasks need no lock code, and with a 24 h lease nothing depends on the task renewing: a crash costs skipped runs, almost never a duplicate. Hooks, the <code>ScheduledTaskSkipped</code> event and monitoring tools see the real task, not a <code>scheduler:run-task</code> wrapper. Releasing by key isn't careless either: the lock is taken in <code>schedule:run</code> and released in another process, so the key is all that's left.</p>
     <h3 class="subhead">Where I'd push back</h3>
     <p class="lead">An adapter pays off when a swap is likely, several implementations exist, or a library leaks into many places. Otherwise it's cost paid now for a maybe-later. For the scheduler, none of the three holds yet: the swap is a maybe, there's one implementation, and scheduling already lives in one file.</p>
     <div class="scale">
