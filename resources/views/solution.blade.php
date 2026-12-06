@@ -16,7 +16,7 @@
   <div class="wrap">
     <div>
       <h1>Scheduler &amp; Mutex: scheduling in Laravel <em>without being tied to it</em>.</h1>
-      <p>My solution to the brief: interfaces for a scheduler you can switch from Laravel to crunz, and my own mutex contract, with a working implementation on Laravel. Laravel decides <i>when</i> a task is due; my runner decides <i>how</i> it runs: under a short lease that the task renews while it works, released only by its owner.</p>
+      <p>My solution to the brief: interfaces for a scheduler you can switch from Laravel to crunz, and my own mutex contract, with a working implementation on Laravel. Laravel decides <i>when</i> a task is due; my runner decides <i>how</i> it runs: under a lease that the task can renew while it works, released only by its owner.</p>
       <div class="meta">Tomáš Rybenský · December 2026 · PHP 8.3+, Laravel 13, PostgreSQL</div>
       <a class="btn go" href="#brief">How I read the brief ↓</a>
       <a class="btn ghost" href="#behaviour">See it side by side</a>
@@ -25,10 +25,10 @@
     <div class="glance">
       <h6>What's delivered · where to start in the code</h6>
       <ul>
-        <li><span class="ck">✓</span><div><b>Typed interfaces</b><small><code>Scheduler</code>, <code>Task</code>, <code>ScheduleOptions</code> · <code>Mutex</code>, <code>Lock</code> in <code>app/Scheduling</code>, <code>app/Locking</code>; no Laravel imports (architecture test)</small></div></li>
+        <li><span class="ck">✓</span><div><b>Typed interfaces</b><small><code>Scheduler</code>, <code>Task</code>, <code>ScheduleOptions</code> · <code>Mutex</code>, <code>Lock</code> in <code>app/Scheduling</code>, <code>app/Locking</code>; no Laravel imports, enforced by a test</small></div></li>
         <li><span class="ck">✓</span><div><b>Working Laravel implementation</b><small>Laravel decides <i>when</i>; <code>TaskRunner</code> takes the locks and runs the task; adapters in the <code>…/Laravel</code> folders</small></div></li>
         <li><span class="ck">✓</span><div><b>My own mutex contract</b><small>owner-checked release and lease renewal, on Laravel's atomic locks</small></div></li>
-        <li><span class="ck">✓</span><div><b>Tests and checks</b><small>Pest, PHPStan level 7; the lock contract on SQLite, PostgreSQL and Redis in CI, MySQL locally</small></div></li>
+        <li><span class="ck">✓</span><div><b>Tests and checks</b><small>Pest, PHPStan level 7; the lock contract tested against real databases and Redis in CI</small></div></li>
       </ul>
     </div>
   </div>
@@ -86,7 +86,7 @@
       <div><b>For most apps, Laravel's scheduler just works:</b> one server, or several with a shared cache, and tasks that finish well before their next run. <code>onOneServer()</code> works too (every server computes the same minute key), and locks are kept apart from cached data, so only <code>cache:clear --locks</code> removes them. And often the scheduler isn't the issue at all, because the work is queued: the scheduler only dispatches it, and the worker kills a job at <code>--timeout</code>, so a slow job can't run twice. One problem remains there: a killed worker's lock stays until it expires.</div>
     </div>
 
-    <p class="lead" style="margin-top:22px;font-size:16px"><b>Where it goes wrong: long tasks.</b> A task the scheduler runs itself (a command or closure) has no timeout, only <code>withoutOverlapping()</code>'s lease, and no lease length is right:</p>
+    <p class="lead" style="margin-top:22px;font-size:16px"><b>Where it goes wrong: long tasks of unpredictable length.</b> A task the scheduler runs itself (a command or closure) has no timeout, only <code>withoutOverlapping()</code>'s lease, and no lease length is right:</p>
     <div class="dilemma">
       <div class="short">
         <span class="tag l">TTL too short</span>
@@ -128,7 +128,7 @@
         <h4>Laravel · the "when"</h4>
         <div class="chip"><b>cron</b> every minute<small>* * * * * schedule:run</small></div>
         <div class="chip"><b>Schedule</b><small>which tasks are due now?</small></div>
-        <div class="chip"><b>spawns</b><small>scheduler:run-task reports.daily</small></div>
+        <div class="chip"><b>spawns</b> one process per due task<small>scheduler:run-task feed.import --scheduled</small></div>
       </div>
       <div class="arrow">➜<small>task id</small></div>
       <div class="lane o">
@@ -141,8 +141,8 @@
       <div class="arrow">⇄<small>Mutex</small></div>
       <div class="lane d">
         <h4>Shared lock store</h4>
-        <div class="chip"><b>PostgreSQL</b><small>Laravel's cache_locks table</small></div>
-        <div class="row-db" style="margin-top:6px"><div class="hd">key · owner · expiration</div>task:reports.daily · 9f3c… · 03:10<br>task:reports.daily:slot:0300 · 1ab2… · 04:00</div>
+        <div class="chip"><b>Database</b><small>MySQL, PostgreSQL… · Laravel's cache_locks table</small></div>
+        <div class="row-db" style="margin-top:6px"><div class="hd">key · owner · expiration</div>task:feed.import · 9f3c… · 03:01<br>task:feed.import:slot:0300 · 1ab2… · 04:00</div>
         <div class="chip" style="margin-top:10px">or Redis<small>anything else is refused at boot</small></div>
       </div>
     </div>
@@ -251,8 +251,8 @@ $scheduler->schedule('feed.import', '*/5 * * * *',
 <section id="mutex" style="background:#fff">
   <div class="wrap">
     <div class="eyebrow">5 · Mutex</div>
-    <h2>Why Laravel's scheduler unlocks by key, and why I don't</h2>
-    <p class="lead"><code>Cache::lock()</code> itself is solid; the problem is <b>how the scheduler releases</b>: it never keeps the lock's owner.</p>
+    <h2>Laravel's scheduler releases by key; my runner releases by owner</h2>
+    <p class="lead"><code>Cache::lock()</code> itself is solid; the problem is <b>how the scheduler releases</b>. It takes the lock in <code>schedule:run</code>, but releases it through a new lock object, or from another process (<code>schedule:finish</code>) for background tasks. The owner is never kept, so only the key is left to release by.</p>
 
     <div class="who">
       <div class="card" style="border-color:#fecaca">
